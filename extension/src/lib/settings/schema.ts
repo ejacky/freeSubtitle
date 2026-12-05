@@ -1,6 +1,6 @@
 import type { Layout } from '../../types';
 
-export type ProviderKind = 'openai-chat' | 'openai-asr';
+export type ProviderKind = 'openai-chat' | 'openai-asr' | 'deepl';
 
 export interface ProviderConfig {
   id: string;
@@ -13,6 +13,10 @@ export interface ProviderConfig {
   /** Static headers; `{{sessionId}}` is replaced per video session. */
   headers?: Record<string, string>;
   supportsTemperature?: boolean;
+  /** DeepL is dedicated MT; do not apply the LLM meta-refusal filter. */
+  skipRefusalCheck?: boolean;
+  /** Translation validation profile. Default is llm. */
+  validationProfile?: 'llm' | 'mt';
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   extraBody?: Record<string, unknown>;
   enabled: boolean;
@@ -20,6 +24,7 @@ export interface ProviderConfig {
 
 export interface Settings {
   version: 2;
+  translationProvider: 'opencode-deepseek' | 'deepl';
   pipeline: {
     targetLang: 'zh-CN';
   };

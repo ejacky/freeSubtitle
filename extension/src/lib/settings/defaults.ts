@@ -15,6 +15,16 @@ export const DEFAULT_TRANSLATION_PROVIDERS: ProviderConfig[] = [
     reasoningEffort: 'low',
     enabled: true,
   },
+  {
+    id: 'deepl',
+    kind: 'deepl',
+    label: 'DeepL',
+    baseUrl: 'https://api-free.deepl.com',
+    model: 'deepl',
+    apiKeyStorageKey: 'deepl',
+    skipRefusalCheck: true,
+    enabled: true,
+  },
 ];
 
 export const DEFAULT_ASR_PROVIDERS: ProviderConfig[] = [
@@ -31,6 +41,7 @@ export const DEFAULT_ASR_PROVIDERS: ProviderConfig[] = [
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 2,
+  translationProvider: 'opencode-deepseek',
   pipeline: { targetLang: 'zh-CN' },
   output: {
     layout: 'compact',
@@ -71,6 +82,8 @@ export function mergeSettings(stored: unknown): Settings {
   const merged: Settings = {
     ...base,
     ...s,
+    translationProvider:
+      s.translationProvider === 'deepl' ? 'deepl' : 'opencode-deepseek',
     pipeline: { targetLang: 'zh-CN' },
     output: { ...base.output, ...(s.output ?? {}) },
     providers: {
@@ -90,12 +103,16 @@ export function mergeSettings(stored: unknown): Settings {
     version: 2,
   };
 
-  merged.providers.translation = merged.providers.translation.filter(
-    (p) => p.id === 'opencode-deepseek',
+  const allowedIds = new Set(['opencode-deepseek', 'deepl']);
+  const storedTranslation = new Map(
+    merged.providers.translation
+      .filter((p) => allowedIds.has(p.id))
+      .map((p) => [p.id, p]),
   );
-  if (merged.providers.translation.length === 0) {
-    merged.providers.translation = clone(DEFAULT_TRANSLATION_PROVIDERS);
-  }
+  merged.providers.translation = DEFAULT_TRANSLATION_PROVIDERS.map((defaults) => ({
+    ...clone(defaults),
+    ...(storedTranslation.get(defaults.id) ?? {}),
+  }));
   merged.providers.asr = merged.providers.asr.filter((p) => p.id === 'groq-whisper');
   if (merged.providers.asr.length === 0) {
     merged.providers.asr = clone(DEFAULT_ASR_PROVIDERS);

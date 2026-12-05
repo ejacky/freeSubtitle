@@ -7,10 +7,29 @@ export interface ValidationResult {
   reasons: string[];
 }
 
+export interface ValidationProfile {
+  maxLength: number;
+  minRatio: number;
+  maxRatio: number;
+}
+
+export const LLM_PROFILE: ValidationProfile = {
+  maxLength: 2000,
+  minRatio: 0.12,
+  maxRatio: 3.5,
+};
+
+export const MT_PROFILE: ValidationProfile = {
+  maxLength: 2000,
+  minRatio: 0.08,
+  maxRatio: 5,
+};
+
 export function validateBatch(
   sources: string[],
   parsed: ParsedTranslations,
   targetLang: string,
+  profile: ValidationProfile = LLM_PROFILE,
 ): ValidationResult {
   const translations: string[] = [];
   const reasons: string[] = [];
@@ -29,15 +48,20 @@ export function validateBatch(
       translations.push('');
       return;
     }
-    if (compact.length > 2000) {
+    if (compact.length > profile.maxLength) {
       reasons.push(`第 ${i} 条过长`);
+      translations.push('');
+      return;
+    }
+    if (profile === MT_PROFILE && /<\/?(?:html|body|script)|<!DOCTYPE|^\s*[{[]/i.test(value)) {
+      reasons.push(`第 ${i} 条像错误页/JSON`);
       translations.push('');
       return;
     }
 
     const sourceCompact = source.replace(/\s+/g, '');
     const ratio = compact.length / Math.max(1, sourceCompact.length);
-    if (ratio > 3.5 || ratio < 0.12) {
+    if (ratio > profile.maxRatio || ratio < profile.minRatio) {
       reasons.push(`第 ${i} 条长度异常 (${ratio.toFixed(2)})`);
       translations.push('');
       return;

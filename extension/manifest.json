@@ -14,7 +14,9 @@
   ],
   "host_permissions": [
     "https://opencode.ai/*",
-    "https://api.groq.com/*"
+    "https://api.groq.com/*",
+    "https://api-free.deepl.com/*",
+    "https://api.deepl.com/*"
   ],
   "background": {
     "service_worker": "background.js",

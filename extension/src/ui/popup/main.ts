@@ -52,7 +52,8 @@ function render(): void {
   statusDot.className = 'dot';
   setup.hidden = keysReady;
   if (!keysReady) {
-    setupDetail.textContent = '需要 Groq 与 OpenCode Go 两个 Key；旧版本配置不再兼容。';
+    const provider = settings!.providers.translation.find((p) => p.id === settings!.translationProvider);
+    setupDetail.textContent = `需要 Groq 与 ${provider?.label ?? settings.translationProvider} 的 Key。`;
   }
 
   if (active) {
@@ -78,7 +79,7 @@ function render(): void {
   if (!settings.privacy.consentAccepted || !keysReady) {
     statusDot.classList.add('warn');
     statusText.textContent = '还需完成设置';
-    detail.textContent = !settings.privacy.consentAccepted ? '请先同意隐私说明。' : '请先填写两个 Key 并测试。';
+    detail.textContent = !settings.privacy.consentAccepted ? '请先同意隐私说明。' : '请先填写当前翻译服务与 Groq 的 Key。';
     startBtn.textContent = '去完成设置';
     startBtn.dataset.action = 'settings';
     cacheCard.hidden = true;
@@ -129,7 +130,9 @@ async function load(): Promise<void> {
       lookup = await sendRuntime<TrackLookupResult>({ type: 'track.lookup', tabId: tab.id });
     }
     // settings.get does not return secret keys; the presence flags do.
-    const keysReady = Boolean(data.secrets.groq) && Boolean(data.secrets['opencode-go']);
+    const selected = settings!.providers.translation.find((p) => p.id === settings!.translationProvider);
+    const selectedKey = selected?.apiKeyStorageKey;
+    const keysReady = Boolean(data.secrets.groq) && (!selectedKey || Boolean(data.secrets[selectedKey]));
     (settings as Settings & { __keysReady?: boolean }).__keysReady = keysReady;
     render();
     if (tab && !supportedUrl(tab.url)) {

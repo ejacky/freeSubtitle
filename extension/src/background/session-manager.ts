@@ -170,7 +170,9 @@ export class SessionManager {
     this.session = session;
 
     if (mediaKey) {
-      const providerModel = settings.providers.translation[0]?.model;
+      const providerModel = settings.providers.translation.find(
+        (provider) => provider.id === settings.translationProvider,
+      )?.model;
       session.track =
         (await getTrack(mediaKey, { promptVersion: PROMPT_VERSION, providerModel })) ?? {
           version: 1,

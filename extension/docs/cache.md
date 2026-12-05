@@ -253,6 +253,7 @@ track.cues
 ```ts
 makeCacheKey({
   version: PROMPT_VERSION, // 当前为 1
+  provider: 'opencode-deepseek' | 'deepl',
   targetLang: 'zh-CN',
   source: text,
   context: [],
@@ -262,7 +263,7 @@ makeCacheKey({
 实际拼串：
 
 ```text
-`v${version}\u241f${targetLang}\u241f${source}\u241f${context}\u241f${glossary}`
+`v${version}\u241f${provider}\u241f${targetLang}\u241f${source}\u241f${context}\u241f${glossary}`
 ```
 
 当前实时调用传入：
@@ -274,7 +275,7 @@ translateText(deduped, [])
 因此实际 key 的构成是：
 
 ```text
-v1␟zh-CN␟<规范化后的 ASR 原文>␟␟
+v1␟<当前翻译 provider>␟zh-CN␟<规范化后的 ASR 原文>␟␟
 ```
 
 然后：
@@ -289,7 +290,8 @@ sha256
 - 不含 cue.id；
 - 不含 start/end；
 - 不含视频标题；
-- 不含 provider/model；
+- 含当前 provider（opencode-deepseek / deepl）；
+- 不含 model；
 - `context` 当前为空；
 - `glossary` 当前为空。
 
@@ -303,7 +305,7 @@ VAD 段
   → 写 DB1 pending cue
   → 查 DB2
       命中 → 直接拿中文
-      未命中 → 调 OpenCode → 写 DB2
+      未命中 → 调当前翻译 provider → 写 DB2
   → patch DB1 的中文/status
   → overlay 更新
 ```
@@ -342,7 +344,7 @@ key = sha256("v1␟zh-CN␟こんにちは␟␟")
 {
   key,
   zh: "你好",
-  provider: "opencode-deepseek",
+  provider: "opencode-deepseek" | "deepl",
   createdAt: ...,
   hits: 3
 }
@@ -364,7 +366,7 @@ key = sha256("v1␟zh-CN␟こんにちは␟␟")
 未命中：
 
 ```text
-OpenCode
+当前翻译 provider
 → parse/validate
 → 写 DB2
 → patch DB1

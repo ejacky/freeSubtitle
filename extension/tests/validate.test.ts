@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseTranslations } from '../src/lib/translate/parse';
-import { validateBatch } from '../src/lib/translate/validate';
+import { LLM_PROFILE, MT_PROFILE, validateBatch } from '../src/lib/translate/validate';
 
 describe('validateBatch', () => {
   it('accepts normal Chinese translations', () => {
@@ -27,5 +27,25 @@ describe('validateBatch', () => {
     const parsed = parseTranslations(`[{"i":1,"zh":"${'很'.repeat(200)}"}]`);
     const result = validateBatch(['Hi'], parsed, 'zh-CN');
     expect(result.ok).toBe(false);
+  });
+
+  it('allows a 4.13 ratio only under the MT profile', () => {
+    const source = 'あ'.repeat(204);
+    const parsed = parseTranslations(`[{"i":1,"zh":"${'很'.repeat(843)}"}]`);
+    expect(validateBatch([source], parsed, 'zh-CN', LLM_PROFILE).ok).toBe(false);
+    expect(validateBatch([source], parsed, 'zh-CN', MT_PROFILE).ok).toBe(true);
+  });
+
+  it('still rejects MT output beyond max length or ratio', () => {
+    const source = 'あ'.repeat(200);
+    const tooLong = parseTranslations(`[{"i":1,"zh":"${'很'.repeat(2001)}"}]`);
+    expect(validateBatch([source], tooLong, 'zh-CN', MT_PROFILE).ok).toBe(false);
+    const tooWide = parseTranslations(`[{"i":1,"zh":"${'很'.repeat(1100)}"}]`);
+    expect(validateBatch([source], tooWide, 'zh-CN', MT_PROFILE).ok).toBe(false);
+  });
+
+  it('rejects markup under the MT profile', () => {
+    const parsed = parseTranslations('<!DOCTYPE html><html><body>error</body></html>');
+    expect(validateBatch(['あ'.repeat(50)], parsed, 'zh-CN', MT_PROFILE).ok).toBe(false);
   });
 });

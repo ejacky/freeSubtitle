@@ -44,7 +44,7 @@ video.currentTime
   ├─ Groq Whisper（日语）
   │     └─ 原文先上屏（实时 · 翻译中）
   │
-  ├─ OpenCode Go（日语→中文）
+  ├─ OpenCode Go / DeepL（日语→中文）
   │     └─ 同一 id 更新中文（实时）
   │
   └─ TrackStore：写 pending cue，翻译完成 patch

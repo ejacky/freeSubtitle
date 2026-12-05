@@ -105,6 +105,9 @@ export interface ChatRequest {
   maxTokens?: number;
   temperature?: number;
   signal?: AbortSignal;
+  /** Structured source text for non-chat translation providers. */
+  sourceText?: string;
+  context?: string[];
 }
 
 export interface ChatUsage {

@@ -89,6 +89,7 @@ function txDone(tx: IDBTransaction): Promise<void> {
 
 export async function makeCacheKey(parts: {
   version: number;
+  provider?: string;
   targetLang: string;
   source: string;
   context?: string[];
@@ -96,6 +97,7 @@ export async function makeCacheKey(parts: {
 }): Promise<string> {
   const normalized = [
     `v${parts.version}`,
+    parts.provider ?? '',
     parts.targetLang,
     parts.source.replace(/\s+/g, ' ').trim(),
     (parts.context ?? []).join('\n').slice(-500),

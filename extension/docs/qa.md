@@ -84,8 +84,9 @@
 - [ ] 缺 Key：设置页提示，不启动翻译
 - [ ] 401/429/超时：冷却/重试/最终原文，不整段空白
 - [ ] 翻译失败：原文保留，中文未翻译
-- [ ] `x-opencode-session` 已发送
-- [ ] 两个 Key 不出现在日志/诊断 JSON
+- [ ] OpenCode：`x-opencode-session` 已发送
+- [ ] DeepL：`DeepL-Auth-Key` 已发送，Free/Pro endpoint 正确
+- [ ] Groq / OpenCode / DeepL Key 不出现在日志/诊断 JSON
 
 ## 生命周期
 
@@ -98,7 +99,7 @@
 ## 隐私/权限
 
 - [ ] 安装无 `<all_urls>` 内容脚本警告
-- [ ] 仅 `api.groq.com` / `opencode.ai` host
+- [ ] 仅 `api.groq.com` / `opencode.ai` / DeepL host
 - [ ] Key 不出现在内容脚本/日志
 - [ ] 清空缓存生效
 - [ ] 首次使用需勾选隐私同意

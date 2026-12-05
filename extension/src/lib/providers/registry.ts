@@ -1,6 +1,7 @@
 import type { ProviderConfig, Settings } from '../settings/schema';
 import type { Secrets } from '../settings/store';
 import { secretFor } from '../settings/store';
+import { DeepLProvider } from './deepl';
 import { OpenAIChatProvider } from './openai-chat';
 import { OpenAIAsrProvider } from './openai-asr';
 import type { AsrProvider, ChatProvider } from './types';
@@ -32,6 +33,8 @@ export function buildProviders(settings: Settings, secrets: Secrets): BuiltProvi
         : undefined;
     if (cfg.kind === 'openai-chat') {
       translation.push({ provider: new OpenAIChatProvider(cfg, key), config: cfg, skippedReason });
+    } else if (cfg.kind === 'deepl') {
+      translation.push({ provider: new DeepLProvider(cfg, key), config: cfg, skippedReason });
     }
   }
 

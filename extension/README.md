@@ -5,7 +5,7 @@
 ## 使用
 
 1. 安装/加载 `extension/dist`；
-2. 打开设置，填写 **Groq** 与 **OpenCode Go** 两个 Key，分别点测试；
+2. 打开设置，填写 **Groq** Key，并选择翻译服务：**OpenCode Go** 或 **DeepL**；填写对应 Key 并测试；
 3. 勾选隐私同意；
 4. 打开有日语语音的视频，点扩展 → **开始翻译**；
 5. 从当前播放位置开始，边播边出中文字幕并写入缓存；
@@ -35,12 +35,12 @@ npm test
 npm run build
 ```
 
-加载 `extension/dist`。当前版本不兼容 0.1.x 的设置/缓存，需要重新配置两个 Key。
+加载 `extension/dist`。当前版本不兼容 0.1.x 的设置/缓存；需要重新填写 Groq Key 和当前翻译服务的 Key。
 
 ## 已知限制
 
 - 只支持有明确时长、可 seek 的 VOD；直播/DRM 不支持；
 - 从当前播放位置开始，不重置位置；
-- OpenCode Go 非编码流量可能限流；
+- OpenCode Go 非编码流量可能限流；DeepL Free 有每月字符额度；
 - 自动暂停最多一次，之后字幕可能落后；
 - 不生成 zip；发布按 AGENTS.md 打 tag。

@@ -188,6 +188,7 @@ function render(): void {
   $('providers').innerHTML = rows([
     ['Groq Key', snap.secrets.groq ? '已保存' : '未保存'],
     ['OpenCode Key', snap.secrets['opencode-go'] ? '已保存' : '未保存'],
+    ['DeepL Key', snap.secrets.deepl ? '已保存' : '未保存'],
     ...(snap.session?.providers ?? []).map((p) => [p.label, p.ok === true ? 'ok' : p.skippedReason ?? p.lastError ?? '未知'] as [string, string]),
   ]);
   $('cache').innerHTML = snap.track?.found
@@ -258,6 +259,7 @@ $('copyJson').addEventListener('click', async () => {
 });
 $('testGroq').addEventListener('click', () => void test('groq-whisper', 'asr', $('groqStatus')));
 $('testOpenCode').addEventListener('click', () => void test('opencode-deepseek', 'translation', $('opencodeStatus')));
+$('testDeepL').addEventListener('click', () => void test('deepl', 'translation', $('deeplStatus')));
 $('clearCache').addEventListener('click', async () => {
   await sendRuntime({ type: 'cache.clear' });
   await refresh();

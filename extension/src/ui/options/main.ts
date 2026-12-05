@@ -6,8 +6,11 @@ import { sendRuntime } from '../../lib/messaging/protocol';
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const groqKey = $<HTMLInputElement>('groqKey');
 const opencodeKey = $<HTMLInputElement>('opencodeKey');
+const deeplKey = $<HTMLInputElement>('deeplKey');
 const groqStatus = $<HTMLSpanElement>('groqStatus');
 const opencodeStatus = $<HTMLSpanElement>('opencodeStatus');
+const deeplStatus = $<HTMLSpanElement>('deeplStatus');
+const translationProvider = $<HTMLSelectElement>('translationProvider');
 const layout = $<HTMLSelectElement>('layout');
 const position = $<HTMLSelectElement>('position');
 const fontScale = $<HTMLInputElement>('fontScale');
@@ -38,6 +41,7 @@ function showToast(message: string, error = false): void {
 
 function readForm(): Settings {
   const next = { ...settings, output: { ...settings.output }, privacy: { ...settings.privacy }, ui: { ...settings.ui } };
+  next.translationProvider = translationProvider.value as Settings['translationProvider'];
   next.output.layout = layout.value as Settings['output']['layout'];
   next.output.position = position.value as Settings['output']['position'];
   next.output.fontScale = Number(fontScale.value) || 1;
@@ -52,7 +56,7 @@ async function save(silent = false): Promise<boolean> {
   try {
     const next = readForm();
     saveState.textContent = '保存中…';
-    const res = await sendRuntime<{ ok: boolean; settings?: Settings; error?: string }>({
+    const res = await sendRuntime<{ ok: boolean; settings?: Settings; error?: string; restartRequired?: boolean }>({
       type: 'settings.update',
       settings: next,
       secrets: pendingSecrets,
@@ -62,10 +66,12 @@ async function save(silent = false): Promise<boolean> {
     pendingSecrets = {};
     groqKey.value = '';
     opencodeKey.value = '';
+    deeplKey.value = '';
     groqKey.placeholder = (await sendRuntime<SettingsView>({ type: 'settings.get' })).secrets.groq ? '已保存，留空不修改' : '未设置';
     opencodeKey.placeholder = '已保存，留空不修改';
+    deeplKey.placeholder = '已保存，留空不修改';
     saveState.textContent = '已保存';
-    if (!silent) showToast('设置已保存');
+    if (!silent) showToast(res.restartRequired ? '翻译服务已切换，当前翻译已停止；请重新开始翻译' : '设置已保存');
     return true;
   } catch (err) {
     saveState.textContent = '保存失败';
@@ -90,6 +96,7 @@ async function test(id: string, direction: 'translation' | 'asr', el: HTMLSpanEl
 async function init(): Promise<void> {
   const data = await sendRuntime<SettingsView>({ type: 'settings.get' });
   settings = data.settings;
+  translationProvider.value = settings.translationProvider;
   layout.value = settings.output.layout;
   position.value = settings.output.position;
   fontScale.value = String(settings.output.fontScale);
@@ -99,13 +106,16 @@ async function init(): Promise<void> {
   consent.checked = settings.privacy.consentAccepted;
   groqKey.placeholder = data.secrets.groq ? '已保存，留空不修改' : '未设置';
   opencodeKey.placeholder = data.secrets['opencode-go'] ? '已保存，留空不修改' : '未设置';
+  deeplKey.placeholder = data.secrets.deepl ? '已保存，留空不修改' : '未设置';
   cacheState.textContent = '字幕缓存保存在本机 IndexedDB';
 }
 
 groqKey.addEventListener('input', () => { if (groqKey.value.trim()) pendingSecrets.groq = groqKey.value.trim(); });
 opencodeKey.addEventListener('input', () => { if (opencodeKey.value.trim()) pendingSecrets['opencode-go'] = opencodeKey.value.trim(); });
+deeplKey.addEventListener('input', () => { if (deeplKey.value.trim()) pendingSecrets.deepl = deeplKey.value.trim(); });
 $('testGroq').addEventListener('click', () => void test('groq-whisper', 'asr', groqStatus));
 $('testOpenCode').addEventListener('click', () => void test('opencode-deepseek', 'translation', opencodeStatus));
+$('testDeepL').addEventListener('click', () => void test('deepl', 'translation', deeplStatus));
 saveBtn.addEventListener('click', () => void save());
 clearCache.addEventListener('click', async () => {
   await sendRuntime({ type: 'cache.clear' });

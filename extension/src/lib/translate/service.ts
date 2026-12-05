@@ -19,7 +19,7 @@ import { ProviderHealthStore } from './health';
 import { parseTranslations } from './parse';
 import { buildSingleMessages, PROMPT_VERSION } from './prompt';
 import { isRefusal, looksLikeRefusalText } from './refusal';
-import { validateBatch } from './validate';
+import { LLM_PROFILE, MT_PROFILE, validateBatch, type ValidationProfile } from './validate';
 
 export interface TranslatedResult {
   zh: string;
@@ -44,6 +44,10 @@ interface RawShape {
   lines: number;
   numbered: boolean;
   jsonValid: boolean;
+  sourceChars?: number;
+  targetChars?: number;
+  ratio?: number;
+  profile?: 'llm' | 'mt';
 }
 
 class BatchFailure extends Error {
@@ -147,9 +151,14 @@ export class TranslationService {
 
       try {
         const { messages } = buildSingleMessages(cue.text, context);
+        const profile: ValidationProfile =
+          build.config.validationProfile === 'mt' ? MT_PROFILE : LLM_PROFILE;
         for (let attempt = 0; attempt < 2; attempt++) {
           const startedAt = Date.now();
-          const { text, usage } = await this.callChat(build, messages, 1200);
+          const { text, usage } = await this.callChat(build, messages, 1200, {
+            sourceText: cue.text,
+            context,
+          });
           this.addUsage(usage, Date.now() - startedAt);
           const cleaned = stripThinkBlocks(text);
           const parsed = parseTranslations(cleaned, { singleLine: true });
@@ -157,9 +166,15 @@ export class TranslationService {
             [cue.text],
             parsed,
             this.settings.pipeline.targetLang,
+            profile,
           );
-          const rawShape = shapeOf(cleaned, parsed);
-          if (isRefusal(text, parsed, 1, cue.text)) {
+          const rawShape = shapeOf(
+            cleaned,
+            parsed,
+            cue.text,
+            build.config.validationProfile === 'mt' ? 'mt' : 'llm',
+          );
+          if (!build.config.skipRefusalCheck && isRefusal(text, parsed, 1, cue.text)) {
             throw new BatchFailure(true, '模型拒绝翻译', rawShape);
           }
           if (!validation.ok || !validation.translations[0]) {
@@ -192,8 +207,9 @@ export class TranslationService {
   }
 
   private orderedChat(): ProviderBuild<ChatProvider>[] {
+    const selected = this.settings.translationProvider;
     return this.built.translation.filter(
-      (b) => !b.skippedReason && this.health.isAvailable(b.config.id),
+      (b) => b.config.id === selected && !b.skippedReason && this.health.isAvailable(b.config.id),
     );
   }
 
@@ -226,6 +242,7 @@ export class TranslationService {
     build: ProviderBuild<ChatProvider>,
     messages: ChatMessage[],
     maxTokens: number,
+    extra?: { sourceText?: string; context?: string[] },
   ): Promise<{ text: string; usage?: ChatUsage; meta: ChatMeta }> {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -242,6 +259,8 @@ export class TranslationService {
           maxTokens,
           sessionId: this.sessionId,
           signal: controller.signal,
+          sourceText: extra?.sourceText,
+          context: extra?.context,
         });
         const cleaned = stripThinkBlocks(result.text);
         const meta: ChatMeta = {
@@ -370,6 +389,7 @@ export class TranslationService {
     if (!this.settings.cache.enabled) return null;
     const key = await makeCacheKey({
       version: PROMPT_VERSION,
+      provider: this.settings.translationProvider,
       targetLang: this.settings.pipeline.targetLang,
       source: text,
       context,
@@ -386,6 +406,7 @@ export class TranslationService {
     if (!this.settings.cache.enabled) return;
     const key = await makeCacheKey({
       version: PROMPT_VERSION,
+      provider: this.settings.translationProvider,
       targetLang: this.settings.pipeline.targetLang,
       source: text,
       context,
@@ -412,11 +433,23 @@ export class TranslationService {
   }
 }
 
-function shapeOf(cleaned: string, parsed: { jsonValid: boolean }): RawShape {
+function shapeOf(
+  cleaned: string,
+  parsed: { jsonValid: boolean; byIndex: Map<number, string> },
+  source: string,
+  profile: 'llm' | 'mt',
+): RawShape {
+  const target = parsed.byIndex.get(1) ?? cleaned;
+  const sourceCompact = source.replace(/\s+/g, '');
+  const targetCompact = target.replace(/\s+/g, '');
   return {
     length: cleaned.length,
     lines: cleaned ? cleaned.split('\n').length : 0,
     numbered: /^\s*\d+\s*[.、):：-]/m.test(cleaned),
     jsonValid: parsed.jsonValid,
+    sourceChars: sourceCompact.length,
+    targetChars: targetCompact.length,
+    ratio: targetCompact.length / Math.max(1, sourceCompact.length),
+    profile,
   };
 }

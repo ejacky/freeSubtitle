@@ -12,7 +12,7 @@
         <span class="logo">字</span>
         <div>
           <h1>freeSubtitle 设置</h1>
-          <p>两个 Key、日语识别、中文字幕</p>
+          <p>Groq + 可选翻译服务、日语识别、中文字幕</p>
         </div>
       </div>
       <div class="top-actions">
@@ -24,9 +24,16 @@
     <main class="page">
       <section class="card">
         <div class="card-head">
-          <h2>两个 Key</h2>
-          <p>只支持 Groq（语音识别）和 OpenCode Go（日语→中文翻译）。本版本不兼容旧配置，需要重新填写。</p>
+          <h2>Key 与翻译服务</h2>
+          <p>Groq 负责语音识别；翻译可在 OpenCode Go 与 DeepL 之间选择。</p>
         </div>
+        <label class="field">
+          <span>翻译服务</span>
+          <select id="translationProvider">
+            <option value="opencode-deepseek">OpenCode Go（默认）</option>
+            <option value="deepl">DeepL</option>
+          </select>
+        </label>
         <div class="grid two">
           <div class="field">
             <span>Groq API Key</span>
@@ -42,6 +49,14 @@
             <div class="row-actions">
               <button id="testOpenCode" class="mini" type="button">测试 OpenCode</button>
               <span id="opencodeStatus" class="inline-status"></span>
+            </div>
+          </div>
+          <div class="field">
+            <span>DeepL API Key</span>
+            <input id="deeplKey" type="password" autocomplete="off" placeholder="DeepL API key（Free 以 :fx 结尾）" />
+            <div class="row-actions">
+              <button id="testDeepL" class="mini" type="button">测试 DeepL</button>
+              <span id="deeplStatus" class="inline-status"></span>
             </div>
           </div>
         </div>
@@ -96,7 +111,7 @@
         <div class="card-head"><h2>隐私与缓存</h2></div>
         <label class="check">
           <input id="consent" type="checkbox" />
-          <span>我了解音频会发送到 Groq，字幕文本会发送到 OpenCode Go</span>
+          <span>我了解音频会发送到 Groq，字幕文本会发送到当前选择的翻译服务</span>
         </label>
         <div class="row-actions">
           <button id="clearCache" class="danger" type="button">清空字幕缓存</button>

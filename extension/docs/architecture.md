@@ -15,7 +15,7 @@ Service Worker
   │ Port
 Offscreen（抓取 + 回放 + VAD + WAV）
   │
-Providers：Groq Whisper / OpenCode Go
+Providers：Groq Whisper / OpenCode Go 或 DeepL
 ```
 
 - **Service Worker**：会话、frame 选择、ASR、翻译、缓存、自动暂停、诊断快照。
@@ -23,7 +23,7 @@ Providers：Groq Whisper / OpenCode Go
 - **Content**：发现 `<video>`、overlay、播放时间/seek、暂停控制、缓存字幕加载。
 - **iframe**：用 `webNavigation` 列出 frame，按实际 origin 请求可选 host 权限；逐 frame 注入，不依赖 `allFrames`；只让 active frame 播放/取消静音。
 - **Popup**：开始/停止/继续播放；按缓存状态显示不同动作。
-- **Options**：两个 Key、测试、输出、隐私同意、清缓存。
+- **Options**：Groq + 当前翻译服务 Key、测试、输出、隐私同意、清缓存。
 - **Debug**：当前翻译页面、当前字幕、音频/capture、ASR、provider、缓存、日志。
 
 ## 关键点
@@ -53,5 +53,5 @@ Providers：Groq Whisper / OpenCode Go
 ## 扩展点
 
 - 新 ASR：实现 `AsrProvider`，在 `providers/registry.ts` 注册。
-- 新翻译：实现 `ChatProvider`；当前只构建 OpenCode Go。
+- 新翻译：实现 `ChatProvider`；当前构建 OpenCode Go 与 DeepL，按设置选择。
 - 新视频站点：不需要额外适配；content 选择最大可见 `<video>`。
