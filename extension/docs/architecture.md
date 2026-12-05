@@ -21,6 +21,7 @@ Providers：Groq Whisper / OpenCode Go
 - **Service Worker**：会话、frame 选择、ASR、翻译、缓存、自动暂停、诊断快照。
 - **Offscreen**：`getUserMedia({ chromeMediaSource: 'tab' })` 抓标签页音频；单独 playback AudioContext 回放原声；AudioWorklet 采集 16k PCM；VAD 分段；WAV + base64。
 - **Content**：发现 `<video>`、overlay、播放时间/seek、暂停控制、缓存字幕加载。
+- **iframe**：用 `webNavigation` 列出 frame，按实际 origin 请求可选 host 权限；逐 frame 注入，不依赖 `allFrames`；只让 active frame 播放/取消静音。
 - **Popup**：开始/停止/继续播放；按缓存状态显示不同动作。
 - **Options**：两个 Key、测试、输出、隐私同意、清缓存。
 - **Debug**：当前翻译页面、当前字幕、音频/capture、ASR、provider、缓存、日志。

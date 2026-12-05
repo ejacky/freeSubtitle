@@ -36,6 +36,7 @@ export interface VideoInfo {
   src?: string;
   drm: boolean;
   pageUrl?: string;
+  topPageUrl?: string;
   videoIndex?: number;
   ended?: boolean;
 }

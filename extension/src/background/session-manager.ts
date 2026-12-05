@@ -14,7 +14,7 @@ import { TranslationService } from '../lib/translate/service';
 import { dedupeOverlap, isNoSpeech, normalizeWhitespace, truncateToApproxTokens } from '../lib/text';
 import { log } from '../lib/log';
 import { base64ToArrayBuffer } from '../lib/base64';
-import { injectContent } from './inject';
+import { injectContent, injectFrameContent } from './inject';
 import type { OffscreenManager } from './offscreen-manager';
 import { appendCue, getTrack, patchCue, saveTrack, summary } from '../lib/track-store';
 import { mediaKeyFor } from '../lib/media-key';
@@ -38,6 +38,7 @@ interface Session {
   frames: Map<number, VideoInfo>;
   activeFrameId?: number;
   mediaKey?: string;
+  topPageUrl?: string;
   track?: TrackRecord;
   currentTime: number;
   lastTime: number;
@@ -107,6 +108,7 @@ export class SessionManager {
 
     const sessionId = crypto.randomUUID();
     const startedAt = Date.now();
+    const topPageUrl = await chrome.tabs.get(tabId).then((tab) => tab.url).catch(() => undefined);
     const session: Session = {
       tabId,
       sessionId,
@@ -117,6 +119,7 @@ export class SessionManager {
       service: new TranslationService(settings, secrets, sessionId),
       frames: new Map(),
       mediaKey,
+      topPageUrl,
       currentTime: 0,
       lastTime: 0,
       paused: false,
@@ -232,6 +235,33 @@ export class SessionManager {
       await this.stop(tabId, true);
       return { ok: false, error: String(err instanceof Error ? err.message : err) };
     }
+  }
+
+
+  async handleFrameCommitted(tabId: number, frameId: number, url: string): Promise<void> {
+    const session = this.session;
+    if (!session || session.tabId !== tabId || frameId === 0) return;
+    session.frames.delete(frameId);
+    if (session.activeFrameId !== frameId) return;
+    session.activeFrameId = undefined;
+    log('warn', 'frame.committed', { tabId, frameId, url });
+    const injected = await injectFrameContent(tabId, frameId);
+    if (!injected) {
+      this.notice(session, 'error', 'frame.inject_failed', '嵌入播放器已变化，且无法重新注入；请重新开始翻译');
+      await this.stop(tabId);
+      return;
+    }
+    await sendToTab(session.tabId, {
+      type: 'session.started',
+      sessionId: session.sessionId,
+      settings: session.settings,
+      intent: session.intent,
+    }, frameId).catch(() => undefined);
+    await sendToTab(session.tabId, {
+      type: 'overlay.activate',
+      settings: session.settings,
+    }, frameId).catch(() => undefined);
+    if (session.track?.cues.length) void this.sendTrack(session);
   }
 
   async stop(tabId?: number, _silent = false): Promise<void> {
@@ -371,7 +401,7 @@ export class SessionManager {
     session.frames.set(frameId, video);
     if (session.track) {
       session.track.duration = video.duration || session.track.duration;
-      session.track.pageUrl = video.pageUrl ?? session.track.pageUrl;
+      session.track.pageUrl = session.topPageUrl ?? video.pageUrl ?? session.track.pageUrl;
       session.track.title = video.title ?? session.track.title;
       if (video.ended && session.track.cues.length > 0) {
         session.track.status = 'complete';
@@ -384,9 +414,16 @@ export class SessionManager {
   }
 
   private chooseFrame(session: Session): void {
-    let best: { frameId: number; area: number } | null = null;
+    let best: { frameId: number; area: number; playing: number } | null = null;
     for (const [frameId, video] of session.frames) {
-      if (!best || video.area > best.area) best = { frameId, area: video.area };
+      const playing = !video.paused && !video.ended ? 1 : 0;
+      if (
+        !best ||
+        playing > best.playing ||
+        (playing === best.playing && video.area > best.area)
+      ) {
+        best = { frameId, area: video.area, playing };
+      }
     }
     if (!best) return;
     if (session.activeFrameId !== best.frameId) {

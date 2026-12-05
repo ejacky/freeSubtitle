@@ -18,14 +18,15 @@ function normalizeSrc(src?: string): string {
 export function videoIdentity(video: VideoInfo): string {
   const page = (() => {
     try {
-      const url = new URL(video.pageUrl ?? '');
+      const url = new URL(video.topPageUrl ?? video.pageUrl ?? '');
       return `${url.origin}${url.pathname}`;
     } catch {
-      return video.pageUrl ?? '';
+      return video.topPageUrl ?? video.pageUrl ?? '';
     }
   })();
   return [
     page,
+    video.pageUrl ?? '',
     String(video.videoIndex ?? 0),
     String(Math.round((video.duration || 0) * 10) / 10),
     normalizeSrc(video.src),
@@ -33,7 +34,7 @@ export function videoIdentity(video: VideoInfo): string {
 }
 
 export async function mediaKeyFor(video: VideoInfo): Promise<string> {
-  return sha256Hex(`v1|${videoIdentity(video)}`);
+  return sha256Hex(`v2|${videoIdentity(video)}`);
 }
 
 export function trackProgress(cues: Array<{ start: number; end: number }>, duration: number): number {

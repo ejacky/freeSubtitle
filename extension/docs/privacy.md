@@ -1,6 +1,6 @@
 # 隐私说明
 
-适用版本：0.2.1
+适用版本：0.2.2
 
 freeSubtitle 是本地运行的浏览器扩展，只处理当前视频的音频、字幕文本和扩展设置。
 
@@ -10,6 +10,7 @@ freeSubtitle 是本地运行的浏览器扩展，只处理当前视频的音频�
 - **识别文本**：发送给 **OpenCode Go** 翻译成简体中文。
 - **字幕缓存**：识别/翻译结果保存在本机 IndexedDB `freeSubtitleTracks`，用于同一视频再次播放。
 - **设置与 Key**：保存在本机 `chrome.storage.local`；不同步、不导出、不上传。
+- **iframe 权限**：视频在嵌入播放器中时，扩展用 `webNavigation` 列出当前标签页的 frame，并只请求实际 iframe 站点的可选 host 权限，用于注入字幕；不记录、不上传浏览历史。
 - **诊断日志**：保存在扩展本地内存/存储；诊断页可复制摘要或 JSON，复制时对 Key、Bearer、URL query 脱敏。
 
 ## 数据发送对象

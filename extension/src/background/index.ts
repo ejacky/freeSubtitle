@@ -1,6 +1,6 @@
 import { OffscreenManager } from './offscreen-manager';
 import { SessionManager } from './session-manager';
-import { probePage, probeVideo } from './inject';
+import { probeAccessibleFrames, probePage, probeVideo } from './inject';
 import { testProvider } from './provider-test';
 import { clearCache } from '../lib/translate/cache';
 import { clearTracks, deleteTrack, getTrack, summary } from '../lib/track-store';
@@ -127,11 +127,30 @@ async function handleMessage(
       await clearTracks();
       return { ok: true };
     case 'track.lookup': {
-      const probe = await probeVideo(message.tabId);
-      if (!probe) return { track: { found: false } };
-      const mediaKey = await mediaKeyFor(probe.video);
+      const { frames, video } = await probeAccessibleFrames(message.tabId);
+      const missingOrigins = [...new Set(
+        frames
+          .filter((frame) => !frame.permitted && frame.origin)
+          .map((frame) => frame.origin!),
+      )];
+      if (!video) {
+        return {
+          track: { found: false },
+          frames,
+          needsFramePermission: missingOrigins.length > 0,
+          missingOrigins,
+        };
+      }
+      const mediaKey = await mediaKeyFor(video.video);
       const track = await getTrack(mediaKey);
-      return { track: summary(track), mediaKey, video: probe.video };
+      return {
+        track: summary(track),
+        mediaKey,
+        video: video.video,
+        frames,
+        needsFramePermission: false,
+        missingOrigins,
+      };
     }
     case 'track.clear': {
       if (message.mediaKey) await deleteTrack(message.mediaKey);
@@ -218,6 +237,11 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   void sessions.stop(tabId);
+});
+
+chrome.webNavigation.onCommitted.addListener((details) => {
+  if (details.frameId === 0) return;
+  void sessions.handleFrameCommitted(details.tabId, details.frameId, details.url);
 });
 
 chrome.commands.onCommand.addListener((command) => {

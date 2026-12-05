@@ -86,6 +86,14 @@ function render(): void {
   }
 
   startBtn.dataset.action = 'start';
+  if (lookup?.needsFramePermission) {
+    statusDot.classList.add('warn');
+    statusText.textContent = '视频在嵌入播放器中';
+    detail.textContent = `需要访问 ${lookup.missingOrigins?.join('、') || '嵌入播放器站点'} 才能读取视频时间轴；只用于该嵌入站点。`;
+    startBtn.textContent = '授权并继续';
+    cacheCard.hidden = true;
+    return;
+  }
   if (complete) {
     statusDot.classList.add('ok');
     statusText.textContent = '缓存已就绪';
@@ -144,6 +152,20 @@ async function start(): Promise<void> {
   busy = true;
   startBtn.disabled = true;
   try {
+    if (lookup?.needsFramePermission) {
+      const origins = (lookup.missingOrigins ?? []).map((origin) => `${origin}/*`);
+      if (origins.length === 0) throw new Error('无法确定嵌入播放器所在站点');
+      const granted = await chrome.permissions.request({ origins });
+      if (!granted) {
+        throw new Error('未授权嵌入播放器，无法读取视频时间轴，翻译未开始');
+      }
+      const tab = await activeTab();
+      if (!tab?.id) throw new Error('找不到当前标签页');
+      lookup = await sendRuntime<TrackLookupResult>({ type: 'track.lookup', tabId: tab.id });
+      if (!lookup?.video) {
+        throw new Error('已授权，但仍无法读取嵌入视频；该播放器可能禁止扩展注入');
+      }
+    }
     const tab = await activeTab();
     if (!tab?.id) throw new Error('找不到当前标签页');
     if (!lookup?.video) throw new Error('当前页面没有找到可翻译的视频');

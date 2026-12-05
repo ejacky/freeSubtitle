@@ -28,6 +28,7 @@ if (!window.__freeSubtitleContent) {
 function init(): void {
   let settings: Settings | null = null;
   let sessionStarted = false;
+  let intent: 'live' | 'cached' = 'live';
   let frameActive = false;
   let generation = 0;
   let overlay: SubtitleOverlay | null = null;
@@ -121,8 +122,15 @@ function init(): void {
     ensureOverlay();
     if (cachedTrack) overlay?.loadTrack(cachedTrack);
     const video = registry.video;
-    if (video) overlay?.attach(video);
-    else overlay?.activateFallback();
+    if (video) {
+      overlay?.attach(video);
+      if (intent === 'live' && video.muted) video.muted = false;
+      void video.play().catch(() => {
+        overlay?.showNotice('请手动点击视频播放，再重试开始翻译', 6000);
+      });
+    } else {
+      overlay?.activateFallback();
+    }
     announce();
     sendTime();
   }
@@ -139,6 +147,7 @@ function init(): void {
     switch (message.type) {
       case 'session.started':
         sessionStarted = true;
+        intent = message.intent;
         settings = message.settings;
         generation = 0;
         frameActive = false;
@@ -146,19 +155,6 @@ function init(): void {
         overlay = null;
         cachedTrack = null;
         registry.rescan();
-        {
-          const video = registry.video;
-          if (video) {
-            try {
-              if (message.intent === 'live' && video.muted) video.muted = false;
-              void video.play().catch(() => {
-                overlay?.showNotice('请手动点击视频播放，再重试开始翻译', 6000);
-              });
-            } catch {
-              // ignore
-            }
-          }
-        }
         announce();
         break;
       case 'session.stopped':

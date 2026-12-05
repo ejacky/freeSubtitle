@@ -44,6 +44,16 @@ sample-ja-55s.wav     55 秒日语示例
 serve.mjs             静态服务 + Groq/OpenCode relay
 ```
 
+## iframe fixtures
+
+```text
+iframe-same.html    同源 iframe
+iframe-cross.html   跨域 iframe（127.0.0.1 vs localhost）
+iframe-player.html  内嵌 video 占位页
+```
+
+用于验证扩展的 iframe 权限/注入/选中逻辑；没有真实媒体源。
+
 ## 说明
 
 - `serve.mjs` 提供：

@@ -1,6 +1,6 @@
 # QA 清单
 
-适用版本：0.2.1
+适用版本：0.2.2
 
 ## 加载与构建
 
@@ -10,6 +10,17 @@
 - [ ] `chrome://extensions` 加载无错误
 - [ ] popup / options / debug 无 console 异常
 - [ ] 发布时打 tag 后 `npm run zip` 生成 zip（日常构建不产出）
+
+## iframe
+
+- [ ] 同源 iframe：不弹权限，能找到 video 并显示 overlay
+- [ ] 跨域 iframe：Popup 显示授权卡，不直接报“没有视频”
+- [ ] 拒绝授权：不启动，文案正确，可重试
+- [ ] 授权后：逐 frame 注入，active frame 选中 iframe video
+- [ ] 多 iframe：选 playing/最大可见视频
+- [ ] iframe 换源/移除：重新选择或明确停止
+- [ ] sandbox iframe：明确提示无法注入
+- [ ] 其他 iframe 不被 play/unmute
 
 ## 实时
 

@@ -1,6 +1,6 @@
 # 实时与缓存设计
 
-适用版本：0.2.1
+适用版本：0.2.2
 
 本文说明 freeSubtitle 如何从当前播放位置抓音频、何时走实时、何时读缓存，以及字幕时间轴如何匹配。产品行为见 [product.md](product.md)。
 
@@ -123,13 +123,15 @@ end   = captureStartVideoTime + t1
 ### 缓存键
 
 ```text
-pageUrl（origin + pathname）
-| videoIndex
-| duration（0.1s 精度）
-| normalizedSrc（query/hash 去掉；blob/data 只保留 scheme）
+v2 | topPageUrl | frameUrl | videoIndex | duration | normalizedSrc
 ```
 
-再 `sha256("v1|" + identity)`。当前实现不包含 frameId。
+- `topPageUrl` 是顶层页面，避免不同页面嵌入同一播放器时缓存串轨；
+- `frameUrl` 是 iframe 页面；
+- `normalizedSrc` 去掉 query/hash；blob/data 只保留 scheme；
+- 当前实现不把 frameId 放进 key（frameId 会变）。
+
+再 `sha256("v2|" + identity)`。旧 v1 缓存不会命中。
 
 ## 6. seek
 

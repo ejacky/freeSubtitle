@@ -84,10 +84,22 @@ export type BackgroundToContent =
 
 export type MessageResponse = StartResult | SettingsView | SessionView | unknown;
 
+export interface FrameAccess {
+  frameId: number;
+  url?: string;
+  origin?: string;
+  isTop: boolean;
+  permitted: boolean;
+  inaccessibleReason?: 'permission' | 'sandbox' | 'error';
+}
+
 export interface TrackLookupResult {
   track: TrackSummary;
   mediaKey?: string;
   video?: VideoInfo;
+  frames?: FrameAccess[];
+  needsFramePermission?: boolean;
+  missingOrigins?: string[];
 }
 
 export interface DebugCue {
