@@ -339,7 +339,14 @@ export class TranslationService {
       source: text,
       context,
     });
-    await putCached(key, zh, provider, this.settings.cache.maxEntries);
+    await putCached(
+      key,
+      zh,
+      provider,
+      this.settings.cache.maxEntries,
+      this.settings.cache.ttlDays,
+      PROMPT_VERSION,
+    );
   }
 
   private addUsage(usage: ChatUsage | undefined, latencyMs: number): void {

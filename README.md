@@ -28,6 +28,7 @@ npm run build
 - [产品行为：实时与缓存](extension/docs/product.md)
 - [技术设计：实时与缓存](extension/docs/realtime-cache.md)
 - [排查指南](extension/docs/troubleshooting.md)
+- [缓存机制](extension/docs/cache.md)
 - [架构](extension/docs/architecture.md)
 - [隐私说明](extension/docs/privacy.md)
 - [QA 清单](extension/docs/qa.md)

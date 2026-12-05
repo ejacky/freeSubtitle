@@ -16,7 +16,9 @@ import { log } from '../lib/log';
 import { base64ToArrayBuffer } from '../lib/base64';
 import { injectContent, injectFrameContent } from './inject';
 import type { OffscreenManager } from './offscreen-manager';
-import { appendCue, getTrack, patchCue, saveTrack, summary } from '../lib/track-store';
+import { getTrack, summary } from '../lib/track-store';
+import { TrackWriter } from '../lib/track-writer';
+import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
 
 interface AsrItem {
@@ -82,6 +84,7 @@ const MAX_ASR_QUEUE = 32;
 export class SessionManager {
   private session: Session | null = null;
   private closeTimer?: ReturnType<typeof setTimeout>;
+  private readonly writer = new TrackWriter();
 
   constructor(private readonly offscreen: OffscreenManager) {
     this.offscreen.onEvent((event) => this.handleOffscreenEvent(event));
@@ -160,8 +163,9 @@ export class SessionManager {
     this.session = session;
 
     if (mediaKey) {
+      const providerModel = settings.providers.translation[0]?.model;
       session.track =
-        (await getTrack(mediaKey)) ?? {
+        (await getTrack(mediaKey, { promptVersion: PROMPT_VERSION, providerModel })) ?? {
           version: 1,
           mediaKey,
           pageUrl: '',
@@ -169,12 +173,15 @@ export class SessionManager {
           duration: 0,
           sourceLang: 'ja',
           targetLang: 'zh-CN',
+          promptVersion: PROMPT_VERSION,
+          providerModel,
           cues: [],
           processedChunks: [],
           status: 'partial',
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
+      this.writer.setActiveMediaKey(mediaKey);
     }
 
     if (intent === 'cached') {
@@ -267,6 +274,12 @@ export class SessionManager {
     if (session.track?.cues.length) void this.sendTrack(session);
   }
 
+  async flushTrack(tabId?: number): Promise<void> {
+    const session = this.session;
+    if (!session || (tabId !== undefined && session.tabId !== tabId)) return;
+    await this.writer.flushNow(session.mediaKey);
+  }
+
   async stop(tabId?: number, _silent = false): Promise<void> {
     const session = this.session;
     if (!session) {
@@ -275,6 +288,8 @@ export class SessionManager {
     }
     if (tabId !== undefined && session.tabId !== tabId) return;
 
+    await this.writer.flushNow(session.mediaKey);
+    this.writer.setActiveMediaKey(undefined);
     this.session = null;
     if (session.audioTimer) clearTimeout(session.audioTimer);
     if (session.fallbackTimer) clearTimeout(session.fallbackTimer);
@@ -413,7 +428,8 @@ export class SessionManager {
       session.track.title = video.title ?? session.track.title;
       if (video.ended && session.track.cues.length > 0) {
         session.track.status = 'complete';
-        void saveTrack(session.track);
+        this.writer.markDirty(session.track);
+        void this.writer.flushNow(session.mediaKey);
       }
     }
     if (session.intent === 'live' && !session.captureStartVideoTime && video.currentTime) {
@@ -552,7 +568,7 @@ export class SessionManager {
     this.upsertLive(session, pending);
     if (session.track) {
       const cue: TrackCue = { id, start, end, src: deduped, zh: '', status: 'pending' };
-      void appendCue(session.track, cue);
+      this.writer.appendCue(session.track, cue);
     }
     session.stats.asrSegments++;
     this.sendLive(session);
@@ -563,7 +579,7 @@ export class SessionManager {
       if (this.session !== session || item.generation !== session.generation) return;
       const done: LiveLine = { ...pending, zh: hit.zh, status: hit.status };
       this.upsertLive(session, done);
-      if (session.track) void patchCue(session.track, id, { zh: hit.zh, status: hit.status });
+      if (session.track) this.writer.patchCue(session.track, id, { zh: hit.zh, status: hit.status });
       session.stats.lastLatencyMs = Date.now() - startedAt;
       session.stats.translatedCues++;
       session.state = hit.status === 'failed' ? 'degraded' : 'running';
@@ -571,7 +587,7 @@ export class SessionManager {
     } catch (err) {
       const done: LiveLine = { ...pending, status: 'failed' };
       this.upsertLive(session, done);
-      if (session.track) void patchCue(session.track, id, { status: 'failed' });
+      if (session.track) this.writer.patchCue(session.track, id, { status: 'failed' });
       session.state = 'degraded';
       log('warn', 'translate.failed', { error: String(err) });
       this.sendLive(session);
@@ -601,7 +617,7 @@ export class SessionManager {
   private cachedCovers(session: Session, start: number, end: number): boolean {
     if (!session.track || end <= start) return false;
     return session.track.cues.some((cue) => {
-      if (cue.status !== 'ok' && cue.status !== 'source') return false;
+      if (cue.status !== 'ok' || cue.zh.trim() === '') return false;
       const overlap = Math.min(end, cue.end) - Math.max(start, cue.start);
       return overlap >= (end - start) * 0.6;
     });

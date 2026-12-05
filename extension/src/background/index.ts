@@ -21,6 +21,7 @@ import type { RuntimeMessage } from '../lib/messaging/protocol';
 import type { DebugSnapshot } from '../lib/messaging/protocol';
 import type { SettingsView } from '../types';
 import { log } from '../lib/log';
+import { PROMPT_VERSION } from '../lib/translate/prompt';
 
 const offscreen = new OffscreenManager();
 const sessions = new SessionManager(offscreen);
@@ -123,10 +124,12 @@ async function handleMessage(
       return testProvider(settings, secrets, message.providerId, message.direction);
     }
     case 'cache.clear':
+      await sessions.stop();
       await clearCache();
       await clearTracks();
       return { ok: true };
     case 'track.lookup': {
+      const settings = await getSettings(true);
       const { frames, video } = await probeAccessibleFrames(message.tabId);
       const missingOrigins = [...new Set(
         frames
@@ -142,7 +145,8 @@ async function handleMessage(
         };
       }
       const mediaKey = await mediaKeyFor(video.video);
-      const track = await getTrack(mediaKey);
+      const providerModel = settings.providers.translation[0]?.model;
+      const track = await getTrack(mediaKey, { promptVersion: PROMPT_VERSION, providerModel });
       return {
         track: summary(track),
         mediaKey,
@@ -153,6 +157,7 @@ async function handleMessage(
       };
     }
     case 'track.clear': {
+      await sessions.stop();
       if (message.mediaKey) await deleteTrack(message.mediaKey);
       else await clearTracks();
       return { ok: true };
@@ -191,6 +196,10 @@ async function handleMessage(
     }
     case 'logs.get':
       return { logs: getLogs() };
+
+    case 'track.flush':
+      await sessions.flushTrack(sender.tab?.id);
+      return { ok: true };
 
     case 'content.ready':
     case 'content.video':

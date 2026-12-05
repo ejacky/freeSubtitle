@@ -213,9 +213,17 @@ function init(): void {
   });
 
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && sessionStarted) {
+      send({ type: 'track.flush' });
+      return;
+    }
     if (document.visibilityState === 'visible' && sessionStarted) {
       registry.rescan();
       announce();
     }
+  });
+
+  window.addEventListener('pagehide', () => {
+    if (sessionStarted) send({ type: 'track.flush' });
   });
 }

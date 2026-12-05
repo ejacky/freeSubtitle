@@ -38,6 +38,7 @@ export type ContentToBackground =
     }
   | { type: 'content.seek'; generation: number; currentTime: number }
   | { type: 'content.notice'; notice: Notice }
+  | { type: 'track.flush' }
 
 /** Popup / options -> service worker. */
 export type UiToBackground =

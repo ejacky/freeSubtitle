@@ -7,11 +7,31 @@ const STORE = 'tracks';
 const MAX_TRACKS = 50;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+let idbFactory: IDBFactory | null = null;
+
+export function setIdbFactory(factory: IDBFactory | null): void {
+  idbFactory = factory;
+  dbPromise = null;
+}
+
+export async function resetDbForTests(): Promise<void> {
+  const current = dbPromise;
+  dbPromise = null;
+  if (current) {
+    await current.then((db) => db.close()).catch(() => undefined);
+  }
+  await new Promise<void>((resolve) => {
+    const req = (idbFactory ?? indexedDB).deleteDatabase(DB_NAME);
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+    req.onblocked = () => resolve();
+  });
+}
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const req = (idbFactory ?? indexedDB).open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) {
@@ -40,7 +60,10 @@ function normalize(record: TrackRecord): TrackRecord {
   return record;
 }
 
-export async function getTrack(mediaKey: string): Promise<TrackRecord | null> {
+export async function getTrack(
+  mediaKey: string,
+  expected?: { promptVersion: number; providerModel?: string },
+): Promise<TrackRecord | null> {
   try {
     const db = await openDb();
     const tx = db.transaction(STORE, 'readonly');
@@ -49,7 +72,13 @@ export async function getTrack(mediaKey: string): Promise<TrackRecord | null> {
       req.onsuccess = () => resolve(req.result as TrackRecord | undefined);
       req.onerror = () => reject(req.error);
     });
-    return result ? normalize(result) : null;
+    if (!result) return null;
+    const normalized = normalize(result);
+    if (expected) {
+      if (normalized.promptVersion !== expected.promptVersion) return null;
+      if ((normalized.providerModel ?? '') !== (expected.providerModel ?? '')) return null;
+    }
+    return normalized;
   } catch {
     return null;
   }
@@ -61,9 +90,37 @@ export async function saveTrack(record: TrackRecord): Promise<void> {
     const tx = db.transaction(STORE, 'readwrite');
     tx.objectStore(STORE).put(normalize(record));
     await done(tx);
-    await prune();
   } catch {
     // Best effort; the in-memory track still works for this session.
+  }
+}
+
+export async function pruneTracks(protectedMediaKey?: string): Promise<void> {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    const index = store.index('updatedAt');
+    const countReq = index.count();
+    countReq.onsuccess = () => {
+      const total = countReq.result ?? 0;
+      if (total <= MAX_TRACKS) return;
+      let toDelete = total - MAX_TRACKS;
+      const cursorReq = index.openKeyCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor || toDelete <= 0) return;
+        const key = cursor.primaryKey;
+        if (key !== protectedMediaKey) {
+          store.delete(key);
+          toDelete--;
+        }
+        cursor.continue();
+      };
+    };
+    await done(tx);
+  } catch {
+    // best effort
   }
 }
 

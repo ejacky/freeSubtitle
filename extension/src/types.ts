@@ -67,6 +67,8 @@ export interface TrackRecord {
   duration: number;
   sourceLang: 'ja';
   targetLang: 'zh-CN';
+  promptVersion: number;
+  providerModel?: string;
   cues: TrackCue[];
   processedChunks: number[];
   status: 'partial' | 'complete';
