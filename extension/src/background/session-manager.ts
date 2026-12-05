@@ -8,8 +8,12 @@ import type {
   SessionView,
   TranslatedCue,
   VideoInfo,
+  SessionIntent,
+  TrackCue,
+  TrackRecord,
 } from '../types';
 import type { BackgroundToContent, OffscreenEvent } from '../lib/messaging/protocol';
+import type { SessionDebug } from '../lib/messaging/protocol';
 import { DEFAULT_VAD, sendToTab } from '../lib/messaging/protocol';
 import type { Settings } from '../lib/settings/schema';
 import type { Secrets } from '../lib/settings/store';
@@ -27,6 +31,8 @@ import { log } from '../lib/log';
 import { base64ToArrayBuffer } from '../lib/base64';
 import { injectContent } from './inject';
 import type { OffscreenManager } from './offscreen-manager';
+import { getTrack, appendCue, patchCue, saveTrack, summary } from '../lib/track-store';
+import { mediaKeyFor } from '../lib/media-key';
 
 interface CueState {
   cue: Cue;
@@ -80,9 +86,24 @@ interface Session {
   activeBatches: number;
   scheduling: boolean;
   lastScheduleAt: number;
+  intent: SessionIntent;
+  mediaKey?: string;
+  track?: TrackRecord;
+  captureStartVideoTime: number;
+  autoPaused: boolean;
+  userPaused: boolean;
+  autoPauseUsed: boolean;
+  lagSince: number;
+  autoPauseTimer?: ReturnType<typeof setTimeout>;
+  pauseReasons: Set<'user' | 'auto' | 'seek' | 'buffer'>;
+  capturePaused: boolean;
+  lastSeekFrom?: number;
+  lastSeekTo?: number;
+  audioLevelHistory: number[];
+  lastSegmentAt?: number;
 }
 
-const MAX_ASR_QUEUE = 8;
+const MAX_ASR_QUEUE = 32;
 const MAX_BATCH_CUES = 10;
 const MAX_BATCH_CHARS = 1400;
 
@@ -116,6 +137,8 @@ export class SessionManager {
     mode: Mode,
     settings: Settings,
     secrets: Secrets,
+    intent: SessionIntent = 'live',
+    mediaKey?: string,
   ): Promise<{ ok: boolean; error?: string }> {
     await this.stop(undefined, true);
     if (this.closeTimer) {
@@ -138,7 +161,7 @@ export class SessionManager {
     session.lastTime = 0;
     session.paused = false;
     session.generation = 0;
-    session.audioActive = mode === 'audio';
+    session.audioActive = intent === 'live' && mode === 'audio';
     session.audioLevel = 0;
     session.lastAudibleAt = Date.now();
     session.noAudioNotified = false;
@@ -153,6 +176,17 @@ export class SessionManager {
     session.activeBatches = 0;
     session.scheduling = false;
     session.lastScheduleAt = 0;
+    session.intent = intent;
+    session.mediaKey = mediaKey;
+    session.captureStartVideoTime = 0;
+    session.autoPaused = false;
+    session.userPaused = false;
+    session.autoPauseUsed = false;
+    session.lagSince = 0;
+    session.pauseReasons = new Set();
+    session.capturePaused = false;
+    session.audioLevelHistory = [];
+    session.lastSegmentAt = undefined;
     session.stats = {
       startedAt: session.startedAt,
       translatedCues: 0,
@@ -171,7 +205,26 @@ export class SessionManager {
     });
 
     this.session = session;
-    const needsAudio = mode !== 'captions';
+    if (intent === 'live' && mediaKey) {
+      const existing = await getTrack(mediaKey);
+      session.track =
+        existing ??
+        {
+          version: 1,
+          mediaKey,
+          pageUrl: '',
+          title: '',
+          duration: 0,
+          sourceLang: 'ja',
+          targetLang: 'zh-CN',
+          cues: [],
+          processedChunks: [],
+          status: 'partial',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+    }
+    const needsAudio = intent !== 'cached';
     if (needsAudio && !streamId) {
       this.session = null;
       return { ok: false, error: '没有可用的标签页音频流' };
@@ -196,14 +249,30 @@ export class SessionManager {
         sessionId,
         settings,
         mode,
+        intent,
       });
 
       if (!needsAudio) {
+        if (intent === 'cached') {
+          if (!mediaKey) {
+            await this.stop(tabId, true);
+            return { ok: false, error: '缺少视频缓存标识' };
+          }
+          const track = await getTrack(mediaKey);
+          if (!track || track.cues.length === 0) {
+            await this.stop(tabId, true);
+            return { ok: false, error: '没有可用的缓存字幕' };
+          }
+          session.track = track;
+          session.state = 'running';
+          this.setBadge('ON');
+          this.setDetail(session, `缓存播放 · ${track.cues.length} 条`);
+        }
         session.state = 'running';
         this.setBadge('ON');
       }
       this.setDetail(session, '正在查找视频…');
-      if (mode !== 'captions') {
+      if (needsAudio) {
         session.fallbackTimer = setTimeout(() => {
           if (this.session !== session || session.activeFrameId !== undefined) return;
           session.activeFrameId = 0;
@@ -230,9 +299,10 @@ export class SessionManager {
         }, 3500);
       }
 
-      if (mode !== 'captions') {
-        session.noAudioTimer = setTimeout(() => {
-          if (this.session !== session) return;
+      if (needsAudio) {
+      session.noAudioTimer = setTimeout(() => {
+        if (this.session !== session) return;
+          if (session.userPaused || session.autoPaused) return;
           if (!session.audioActive || session.noAudioNotified) return;
           if (Date.now() - session.lastAudibleAt > 8000 && session.audioLevel < 0.002) {
             session.noAudioNotified = true;
@@ -247,7 +317,7 @@ export class SessionManager {
         }, 10_000);
       }
 
-      if (mode === 'auto') {
+      if (mode === 'auto' && needsAudio) {
         session.audioTimer = setTimeout(() => {
           if (this.session === session && session.captionSource === 'none') {
             session.audioActive = true;
@@ -280,6 +350,8 @@ export class SessionManager {
     if (session.audioTimer) clearTimeout(session.audioTimer);
     if (session.fallbackTimer) clearTimeout(session.fallbackTimer);
     if (session.noAudioTimer) clearTimeout(session.noAudioTimer);
+    if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
+    session.pauseReasons.clear();
     session.service.stop();
     this.offscreen.post({ type: 'capture.stop' });
 
@@ -341,7 +413,48 @@ export class SessionManager {
       providers: session.service.getProviderStatuses(),
       audioLevel: session.audioLevel,
       startedAt: session.startedAt,
+      intent: session.intent,
+      track: session.track ? summary(session.track) : undefined,
+      autoPaused: session.autoPaused,
+      buffering: session.autoPaused,
     };
+  }
+
+  debugSnapshot(): SessionDebug | undefined {
+    const session = this.session;
+    if (!session) return undefined;
+    return {
+      intent: session.intent,
+      state: session.state,
+      tabId: session.tabId,
+      detail: session.detail,
+      audioActive: session.audioActive,
+      audioLevel: session.audioLevel,
+      asrQueue: session.asrQueue.length,
+      asrInFlight: session.asrInFlight,
+      autoPaused: session.autoPaused,
+      userPaused: session.userPaused,
+      captureStartVideoTime: session.captureStartVideoTime,
+      capturePaused: session.capturePaused,
+      pauseReasons: [...session.pauseReasons],
+      generation: session.generation,
+      lastSeekFrom: session.lastSeekFrom,
+      lastSeekTo: session.lastSeekTo,
+      lastAudibleAt: session.lastAudibleAt,
+      audioLevelHistory: [...session.audioLevelHistory],
+      lastSegmentAt: session.lastSegmentAt,
+      stats: { ...session.stats },
+      providers: session.service.getProviderStatuses(),
+      track: session.track ? summary(session.track) : undefined,
+    };
+  }
+
+  continuePlayback(): void {
+    const session = this.session;
+    if (!session || !session.autoPaused) return;
+    if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
+    session.autoPauseTimer = undefined;
+    this.resumeAfterAutoPause(session);
   }
 
   handleContentMessage(message: unknown, sender: chrome.runtime.MessageSender): void {
@@ -367,10 +480,21 @@ export class SessionManager {
       case 'content.ready': {
         if (msg.video) this.updateFrame(session, frameId, msg.video);
         this.chooseFrame(session);
+        if (
+          session.intent === 'live' &&
+          msg.video &&
+          (session.captureStartVideoTime === 0 || session.captureStartVideoTime < msg.video.currentTime - 1)
+        ) {
+          session.captureStartVideoTime = msg.video.currentTime;
+        }
+        if (session.intent === 'live' && msg.video && !session.track) {
+          void this.ensureTrack(session, msg.video);
+        }
         if (msg.captions && frameId === session.activeFrameId) {
           this.updateCaptionSource(session, msg.captions);
         }
         this.setDetail(session, this.describe(session));
+        if (session.track?.cues.length) void this.sendTrack(session);
         break;
       }
       case 'content.video': {
@@ -423,8 +547,11 @@ export class SessionManager {
     switch (event.type) {
       case 'capture.started':
         session.state = 'running';
+        if (!session.captureStartVideoTime) {
+          session.captureStartVideoTime = session.currentTime;
+        }
         this.setBadge('ON');
-        this.setDetail(session, '正在查找视频…');
+        this.setDetail(session, session.mode === 'audio' ? '音频识别中…' : '正在查找视频…');
         break;
       case 'capture.error':
         session.state = 'error';
@@ -436,6 +563,8 @@ export class SessionManager {
         break;
       case 'audio.level':
         session.audioLevel = event.rms;
+        session.audioLevelHistory.push(event.rms);
+        if (session.audioLevelHistory.length > 20) session.audioLevelHistory.shift();
         if (event.rms > 0.001) session.lastAudibleAt = Date.now();
         break;
       case 'audio.segment':
@@ -454,6 +583,14 @@ export class SessionManager {
     if (!session.audioActive || session.mode === 'captions') return;
     if (event.generation !== session.generation) return;
     session.lastAudibleAt = Date.now();
+    session.lastSegmentAt = Date.now();
+
+    const start = session.captureStartVideoTime + event.t0;
+    const end = session.captureStartVideoTime + event.t1;
+    if (this.cachedCovers(session, start, end)) {
+      log('debug', 'audio.segment.cached', { start, end });
+      return;
+    }
 
     const wav = base64ToArrayBuffer(event.wavBase64);
     log('debug', 'audio.segment.received', {
@@ -468,9 +605,8 @@ export class SessionManager {
       generation: event.generation,
     });
     if (session.asrQueue.length > MAX_ASR_QUEUE) {
-      session.asrQueue.shift();
       session.state = 'degraded';
-      this.setDetail(session, '识别速度跟不上，已丢弃最早的一段音频');
+      this.setDetail(session, '识别速度跟不上，字幕可能落后');
     }
     void this.processAsr(session);
   }
@@ -496,68 +632,96 @@ export class SessionManager {
     }
   }
 
+  private cachedCovers(session: Session, start: number, end: number): boolean {
+    if (!session.track || end <= start) return false;
+    return session.track.cues.some((cue) => {
+      if (cue.status !== 'ok' && cue.status !== 'source') return false;
+      const overlap = Math.min(end, cue.end) - Math.max(start, cue.start);
+      return overlap >= (end - start) * 0.6;
+    });
+  }
+
   private async transcribeOne(session: Session, item: AsrItem): Promise<void> {
-    // Groq/OpenAI Whisper prompt is capped around 224 tokens. Do not send the
-    // translation glossary here; only the previous same-language line.
     const prompt = truncateToApproxTokens(session.lastContext.at(-1) ?? '', 160);
     const result = await session.service.transcribe(item.wav, {
-      language:
-        session.settings.pipeline.sourceLang === 'auto'
-          ? undefined
-          : session.settings.pipeline.sourceLang,
+      language: 'ja',
       prompt,
     });
     if (this.session !== session || item.generation !== session.generation) return;
     if (!result) {
       session.state = 'degraded';
-      this.setDetail(session, '语音识别不可用，请检查本地 ASR 或云端 key');
-      this.notice(session, 'warn', 'asr.unavailable', '语音识别不可用：本地 ASR 未启动或云端 key 无效');
+      this.setDetail(session, '语音识别不可用，请检查 Groq Key 与网络');
+      this.notice(session, 'warn', 'asr.unavailable', '语音识别不可用：Groq Key 无效或网络不可达');
       return;
     }
 
     const text = normalizeWhitespace(result.text);
     if (!text || isNoSpeech(text)) return;
-
     const deduped = dedupeOverlap(session.lastAsrText, text);
     if (!deduped) return;
     session.lastAsrText = text;
+    session.lastContext = [deduped];
 
-    // Trust the ASR language tag first. Japanese can contain many kanji and
-    // would otherwise be mistaken for Chinese by a pure CJK-ratio check.
-    const sourceIsChinese = result.language
-      ? isChineseLanguage(result.language)
-      : looksChinese(deduped);
-    let translated: TranslatedCue;
-    if (sourceIsChinese) {
-      translated = { id: `live-${item.seq}`, zh: deduped, status: 'source', provider: 'source' };
-    } else {
-      const startedAt = Date.now();
-      const hit = await session.service.translateText(deduped, session.lastContext);
-      if (this.session !== session || item.generation !== session.generation) return;
-      translated = {
-        id: `live-${item.seq}`,
-        zh: hit.zh,
-        status: hit.status,
-        provider: hit.provider,
-      };
-      session.stats.lastLatencyMs = Date.now() - startedAt;
-    }
+    const id = `live-${item.seq}`;
+    const start = Math.max(0, session.captureStartVideoTime + item.t0);
+    const end = Math.max(start + 0.1, session.captureStartVideoTime + item.t1);
+    const sourceIsChinese = result.language ? isChineseLanguage(result.language) : looksChinese(deduped);
 
-    const line: LiveLine = {
-      id: translated.id,
+    // First pass: show the Japanese source immediately, before translation.
+    const pending: LiveLine = {
+      id,
       source: deduped,
-      zh: translated.zh || (session.settings.contentPolicy.showOriginalOnFail ? '' : deduped),
+      zh: '',
       t0: item.t0,
       t1: item.t1,
-      status: translated.status,
+      status: sourceIsChinese ? 'source' : 'pending',
     };
-    session.liveLines.push(line);
-    if (session.liveLines.length > 2) session.liveLines.shift();
-    session.lastContext = [deduped];
+    this.upsertLive(session, pending);
+    if (session.track) {
+      const cue: TrackCue = {
+        id,
+        start,
+        end,
+        src: deduped,
+        zh: sourceIsChinese ? deduped : '',
+        status: sourceIsChinese ? 'source' : 'pending',
+      };
+      void appendCue(session.track, cue);
+    }
     session.stats.asrSegments++;
-    session.stats.translatedCues++;
-    session.state = translated.status === 'failed' ? 'degraded' : 'running';
     this.sendLive(session);
+
+    let zh = '';
+    let status: LiveLine['status'] = 'source';
+    if (!sourceIsChinese) {
+      const startedAt = Date.now();
+      const hit = await session.service.translateText(deduped, []);
+      if (this.session !== session || item.generation !== session.generation) return;
+      zh = hit.zh;
+      status = hit.status;
+      session.stats.lastLatencyMs = Date.now() - startedAt;
+    } else {
+      zh = deduped;
+    }
+
+    this.upsertLive(session, {
+      ...pending,
+      zh: zh || '',
+      status,
+    });
+    if (session.track) {
+      void patchCue(session.track, id, { zh, status });
+    }
+    session.stats.translatedCues++;
+    session.state = status === 'failed' ? 'degraded' : 'running';
+    this.sendLive(session);
+  }
+
+  private upsertLive(session: Session, line: LiveLine): void {
+    const index = session.liveLines.findIndex((item) => item.id === line.id);
+    if (index >= 0) session.liveLines[index] = line;
+    else session.liveLines.push(line);
+    if (session.liveLines.length > 2) session.liveLines = session.liveLines.slice(-2);
   }
 
   /* ------------------------------------------------------------------ */
@@ -597,27 +761,132 @@ export class SessionManager {
   }
 
   private handleTime(session: Session, currentTime: number, paused: boolean, rate: number): void {
+    let didSeek = false;
     if (Number.isFinite(currentTime)) {
       if (session.lastTime > 0 && Math.abs(currentTime - session.lastTime) > 3) {
         this.handleSeek(session);
+        didSeek = true;
       }
       session.currentTime = currentTime;
       session.lastTime = currentTime;
     }
     session.paused = paused;
+    session.userPaused = paused && !session.autoPaused;
+    if (paused && !session.autoPaused) session.pauseReasons.add('user');
+    else session.pauseReasons.delete('user');
+    if (didSeek) {
+      if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
+      session.autoPauseTimer = undefined;
+      session.autoPaused = false;
+      session.pauseReasons.delete('auto');
+      session.pauseReasons.delete('seek');
+      session.captureStartVideoTime = currentTime;
+      session.lastSeekTo = currentTime;
+      session.lagSince = 0;
+      if (paused) session.pauseReasons.add('user');
+      else session.pauseReasons.delete('user');
+    }
+    this.reconcileCapture(session);
     if (rate > 1.6 && session.audioActive) {
       this.setDetail(session, `当前 ${rate.toFixed(1)}x 倍速，语音识别质量可能下降`);
     }
     this.schedule(session);
+    this.maybeAutoPause(session);
+  }
+
+  private reconcileCapture(session: Session): void {
+    const shouldPause = session.pauseReasons.size > 0;
+    if (shouldPause === session.capturePaused) return;
+    session.capturePaused = shouldPause;
+    this.offscreen.post({ type: shouldPause ? 'capture.pause' : 'capture.resume' });
+    log('info', shouldPause ? 'capture.pause' : 'capture.resume', {
+      reasons: [...session.pauseReasons],
+      at: session.currentTime,
+    });
+  }
+
+  private maybeAutoPause(session: Session): void {
+    if (
+      session.intent !== 'live' ||
+      !session.settings.ui.autoPause ||
+      session.autoPaused ||
+      session.userPaused ||
+      session.autoPauseUsed ||
+      session.paused
+    ) {
+      session.lagSince = 0;
+      return;
+    }
+    // Do not pause just because no subtitle cue exists yet. Only back off when
+    // there is actually audio waiting for ASR/translation.
+    if (session.asrQueue.length === 0 && session.asrInFlight === 0 && !session.asrProcessing) {
+      session.lagSince = 0;
+      return;
+    }
+    const frontier = Math.max(
+      session.captureStartVideoTime,
+      ...(session.track?.cues ?? [])
+        .filter((cue) => cue.end > session.captureStartVideoTime)
+        .map((cue) => cue.end),
+    );
+    const lag = session.currentTime - frontier;
+    if (lag <= 2.5) {
+      session.lagSince = 0;
+      return;
+    }
+    if (!session.lagSince) {
+      session.lagSince = Date.now();
+      return;
+    }
+    if (Date.now() - session.lagSince < 1500) return;
+
+    session.autoPaused = true;
+    session.autoPauseUsed = true;
+    session.lagSince = 0;
+    session.pauseReasons.add('auto');
+    this.reconcileCapture(session);
+    void sendToTab(
+      session.tabId,
+      { type: 'playback.control', action: 'pause', reason: 'subtitles' },
+      session.activeFrameId,
+    ).catch(() => undefined);
+    this.setDetail(session, '字幕生成落后，已暂停；5 秒后自动继续');
+    session.autoPauseTimer = setTimeout(() => {
+      if (this.session === session) this.resumeAfterAutoPause(session);
+    }, 5000);
+  }
+
+  private resumeAfterAutoPause(session: Session): void {
+    if (!session.autoPaused) return;
+    session.autoPaused = false;
+    session.autoPauseTimer = undefined;
+    session.pauseReasons.delete('auto');
+    session.captureStartVideoTime = session.currentTime;
+    this.reconcileCapture(session);
+    void sendToTab(
+      session.tabId,
+      { type: 'playback.control', action: 'resume', reason: 'subtitles' },
+      session.activeFrameId,
+    ).catch(() => undefined);
+    this.setDetail(session, '继续播放，字幕可能落后');
   }
 
   private handleSeek(session: Session): void {
+    if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
+    session.autoPauseTimer = undefined;
+    session.autoPaused = false;
+    session.pauseReasons.delete('auto');
+    session.pauseReasons.delete('seek');
+    session.lastSeekFrom = session.currentTime;
     session.generation++;
+    log('warn', 'seek', { from: session.currentTime, generation: session.generation });
     session.lastAsrText = '';
     session.liveLines = [];
     session.asrQueue = [];
     this.offscreen.post({ type: 'capture.generation', generation: session.generation });
     void this.send(session, { type: 'subtitles.clear' }).catch(() => undefined);
+    // Rehydrate the overlay from the cache immediately after a seek.
+    void this.sendTrack(session);
     this.schedule(session);
   }
 
@@ -737,6 +1006,15 @@ export class SessionManager {
 
   private updateFrame(session: Session, frameId: number, video: VideoInfo): void {
     session.frames.set(frameId, video);
+    if (session.track) {
+      session.track.duration = video.duration || session.track.duration;
+      session.track.pageUrl = video.pageUrl ?? session.track.pageUrl;
+      session.track.title = video.title ?? session.track.title;
+      if (video.ended && session.track.cues.length > 0) {
+        session.track.status = 'complete';
+        void saveTrack(session.track);
+      }
+    }
     const key = videoKey(video);
     if (session.activeFrameId === frameId && session.lastVideoKey && session.lastVideoKey !== key) {
       session.cues.clear();
@@ -799,7 +1077,7 @@ export class SessionManager {
         this.setDetail(session, this.describe(session));
         this.schedule(session);
       }
-    } else if (session.mode !== 'captions') {
+    } else if (session.intent === 'live' && session.mode !== 'captions') {
       session.audioActive = true;
     }
   }
@@ -825,6 +1103,38 @@ export class SessionManager {
       type: 'subtitles.live',
       lines: session.liveLines,
     }).catch(() => undefined);
+  }
+
+  private async sendTrack(session: Session): Promise<void> {
+    if (!session.track || session.activeFrameId === undefined) return;
+    await sendToTab(
+      session.tabId,
+      { type: 'subtitles.track', cues: session.track.cues },
+      session.activeFrameId,
+    ).catch(() => undefined);
+  }
+
+  private async ensureTrack(session: Session, video: VideoInfo): Promise<void> {
+    if (session.track) return;
+    const key = await mediaKeyFor(video);
+    if (this.session !== session) return;
+    session.mediaKey = key;
+    const existing = await getTrack(key);
+    session.track =
+      existing ?? {
+        version: 1,
+        mediaKey: key,
+        pageUrl: video.pageUrl ?? '',
+        title: video.title ?? '',
+        duration: video.duration || 0,
+        sourceLang: 'ja',
+        targetLang: 'zh-CN',
+        cues: [],
+        processedChunks: [],
+        status: 'partial',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
   }
 
   private async send(session: Session, message: BackgroundToContent): Promise<void> {

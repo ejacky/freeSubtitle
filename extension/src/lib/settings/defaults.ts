@@ -15,39 +15,6 @@ export const DEFAULT_TRANSLATION_PROVIDERS: ProviderConfig[] = [
     reasoningEffort: 'low',
     enabled: true,
   },
-  {
-    id: 'opencode-gpt6',
-    kind: 'openai-chat',
-    label: 'OpenCode Go · GPT-6 Luna',
-    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
-    model: 'gpt-6-luna',
-    apiKeyStorageKey: 'opencode-go',
-    headers: opencodeHeaders,
-    supportsTemperature: false,
-    reasoningEffort: 'none',
-    enabled: true,
-  },
-  {
-    id: 'opencode-glm',
-    kind: 'openai-chat',
-    label: 'OpenCode Go · GLM-5.3 Flash',
-    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
-    model: 'glm-5.3-flash',
-    apiKeyStorageKey: 'opencode-go',
-    headers: opencodeHeaders,
-    supportsTemperature: true,
-    reasoningEffort: 'low',
-    enabled: true,
-  },
-  {
-    id: 'ollama-qwen',
-    kind: 'ollama-native',
-    label: '本地 Ollama · Qwen2.5 3B',
-    baseUrl: 'http://127.0.0.1:11434',
-    model: 'qwen2.5:3b-instruct',
-    supportsTemperature: true,
-    enabled: true,
-  },
 ];
 
 export const DEFAULT_ASR_PROVIDERS: ProviderConfig[] = [
@@ -60,31 +27,14 @@ export const DEFAULT_ASR_PROVIDERS: ProviderConfig[] = [
     apiKeyStorageKey: 'groq',
     enabled: true,
   },
-  {
-    id: 'openai-whisper',
-    kind: 'openai-asr',
-    label: 'OpenAI · Whisper',
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'whisper-1',
-    apiKeyStorageKey: 'openai',
-    enabled: true,
-  },
-  {
-    id: 'local-whisper',
-    kind: 'local-whisper',
-    label: '本地 whisper.cpp',
-    baseUrl: 'http://127.0.0.1:8787/v1',
-    model: 'base',
-    enabled: true,
-  },
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
   pipeline: {
-    mode: 'auto',
+    mode: 'audio',
     targetLang: 'zh-CN',
-    sourceLang: 'auto',
+    sourceLang: 'ja',
     prefetchAheadSec: 120,
     maxConcurrent: 2,
     glossary: '',
@@ -127,6 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   ui: {
     showStatus: true,
+    autoPause: true,
   },
 };
 
@@ -184,6 +135,21 @@ export function mergeSettings(stored: unknown): Settings {
         }
       : p,
   );
+
+  // This build only supports one Japanese ASR and one OpenCode Go provider.
+  merged.providers.translation = merged.providers.translation.filter(
+    (p) => p.id === 'opencode-deepseek',
+  );
+  if (merged.providers.translation.length === 0) {
+    merged.providers.translation = clone(DEFAULT_TRANSLATION_PROVIDERS);
+  }
+  merged.providers.asr = merged.providers.asr.filter((p) => p.id === 'groq-whisper');
+  if (merged.providers.asr.length === 0) {
+    merged.providers.asr = clone(DEFAULT_ASR_PROVIDERS);
+  }
+  merged.pipeline.mode = 'audio';
+  merged.pipeline.sourceLang = 'ja';
+  merged.pipeline.targetLang = 'zh-CN';
 
   return merged;
 }

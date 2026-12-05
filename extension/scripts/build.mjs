@@ -49,6 +49,12 @@ const configs = [
     outfile: path.join(out, 'ui/options.js'),
     format: 'esm',
   },
+  {
+    ...common,
+    entryPoints: [path.join(root, 'src/ui/debug/main.ts')],
+    outfile: path.join(out, 'ui/debug.js'),
+    format: 'esm',
+  },
 ];
 
 async function copyStatic() {
@@ -58,6 +64,8 @@ async function copyStatic() {
   await copyFile(path.join(root, 'src/ui/popup/style.css'), path.join(out, 'ui/popup.css'));
   await copyFile(path.join(root, 'src/ui/options/index.html'), path.join(out, 'options.html'));
   await copyFile(path.join(root, 'src/ui/options/style.css'), path.join(out, 'ui/options.css'));
+  await copyFile(path.join(root, 'src/ui/debug/index.html'), path.join(out, 'debug.html'));
+  await copyFile(path.join(root, 'src/ui/debug/style.css'), path.join(out, 'ui/debug.css'));
   await copyFile(path.join(root, 'src/offscreen/index.html'), path.join(out, 'offscreen.html'));
   await cp(path.join(root, 'public/worklet'), path.join(out, 'worklet'), { recursive: true });
   if (existsSync(path.join(root, 'public/icons'))) {

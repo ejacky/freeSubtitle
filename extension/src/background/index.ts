@@ -1,8 +1,10 @@
 import { OffscreenManager } from './offscreen-manager';
 import { SessionManager } from './session-manager';
-import { readYouTubeTracks } from './inject';
+import { probePage, probeVideo, readYouTubeTracks } from './inject';
 import { testLocalServices, testProvider } from './provider-test';
 import { clearCache } from '../lib/translate/cache';
+import { clearTracks, deleteTrack, getTrack, summary } from '../lib/track-store';
+import { mediaKeyFor } from '../lib/media-key';
 import { getLogs } from '../lib/log';
 import {
   loadSecrets,
@@ -16,6 +18,7 @@ import {
 import type { Settings } from '../lib/settings/schema';
 import type { Secrets } from '../lib/settings/store';
 import type { RuntimeMessage } from '../lib/messaging/protocol';
+import type { DebugSnapshot } from '../lib/messaging/protocol';
 import type { SettingsView } from '../types';
 import { log } from '../lib/log';
 
@@ -69,7 +72,15 @@ async function handleMessage(
       if (!settings.privacy.consentAccepted) {
         return { ok: false, error: '请先在设置中确认隐私说明' };
       }
-      return sessions.start(message.tabId, message.streamId, message.mode, settings, secrets);
+      return sessions.start(
+        message.tabId,
+        message.streamId,
+        message.mode,
+        settings,
+        secrets,
+        message.intent,
+        message.mediaKey,
+      );
     }
     case 'session.prepare':
       await sessions.prepare();
@@ -118,7 +129,52 @@ async function handleMessage(
     }
     case 'cache.clear':
       await clearCache();
+      await clearTracks();
       return { ok: true };
+    case 'track.lookup': {
+      const probe = await probeVideo(message.tabId);
+      if (!probe) return { track: { found: false } };
+      const mediaKey = await mediaKeyFor(probe.video);
+      const track = await getTrack(mediaKey);
+      return { track: summary(track), mediaKey, video: probe.video };
+    }
+    case 'track.clear': {
+      if (message.mediaKey) await deleteTrack(message.mediaKey);
+      else await clearTracks();
+      return { ok: true };
+    }
+    case 'playback.continue':
+      sessions.continuePlayback();
+      return { ok: true };
+    case 'diagnostics.get': {
+      const settings = await getSettings(true);
+      const secrets = await getSecrets(true);
+      const sessionTabId = sessions.activeTabId;
+      const page = sessionTabId !== undefined ? await probePage(sessionTabId) : null;
+      const mediaKey = page?.video ? await mediaKeyFor(page.video) : undefined;
+      const track = mediaKey ? await getTrack(mediaKey) : null;
+      offscreen.requestDebug();
+      const logs = getLogs();
+      const lastError = [...logs].reverse().find((entry) => entry.level === 'error');
+      const session = sessions.debugSnapshot();
+      if (session && offscreen.lastDebug?.processorMode) {
+        session.captureMode = offscreen.lastDebug.processorMode;
+      }
+      const snapshot: DebugSnapshot = {
+        at: Date.now(),
+        extensionVersion: chrome.runtime.getManifest().version,
+        session,
+        video: page?.video,
+        content: page ?? undefined,
+        offscreen: offscreen.lastDebug,
+        track: summary(track),
+        mediaKey,
+        secrets: await secretsPresence(),
+        logs: [...logs],
+        lastError: lastError ? `${lastError.event}: ${JSON.stringify(lastError.data ?? {})}` : undefined,
+      };
+      return snapshot;
+    }
     case 'logs.get':
       return { logs: getLogs() };
 
@@ -165,6 +221,7 @@ chrome.runtime.onInstalled.addListener(() => {
     const stored = await chrome.storage.local.get('settings');
     if (!stored.settings) await saveSettings(settingsCache!);
     void chrome.action.setBadgeText({ text: '' });
+    void chrome.runtime.openOptionsPage();
   })();
 });
 

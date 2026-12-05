@@ -44,6 +44,7 @@ function init(): void {
   let overlay: SubtitleOverlay | null = null;
   let controller: CaptionController | null = null;
   const cueBuffer: Cue[] = [];
+  let cachedTrack: import('../types').TrackCue[] | null = null;
 
   const registry = new VideoRegistry({
     onChange: (video, info) => {
@@ -75,6 +76,7 @@ function init(): void {
       if (!sessionStarted || !frameActive) return;
       generation++;
       overlay?.clearLive();
+      overlay?.hideBuffer();
       send({ type: 'content.seek', generation });
     },
     onState: (info) => {
@@ -170,6 +172,7 @@ function init(): void {
     settings = nextSettings;
     frameActive = true;
     ensureOverlay();
+    if (cachedTrack) overlay?.loadTrack(cachedTrack);
     const video = registry.video;
     if (video) {
       overlay?.attach(video);
@@ -204,7 +207,23 @@ function init(): void {
         overlay = null;
         cueBuffer.length = 0;
         captionInfo = { source: 'none', ready: false };
+        cachedTrack = null;
         registry.rescan();
+        {
+          const video = registry.video;
+          if (video) {
+            try {
+              if (message.intent === 'live' && video.muted) {
+                video.muted = false;
+              }
+              void video.play().catch(() => {
+                overlay?.showNotice('请手动点击视频播放，再重试开始翻译', 6000);
+              });
+            } catch {
+              // ignore
+            }
+          }
+        }
         announce();
         break;
       case 'session.stopped':
@@ -225,6 +244,23 @@ function init(): void {
       case 'subtitles.live':
         overlay?.setLive(message.lines as LiveLine[]);
         break;
+      case 'subtitles.track':
+        cachedTrack = message.cues;
+        overlay?.loadTrack(message.cues);
+        break;
+      case 'playback.control': {
+        const video = registry.video;
+        if (message.action === 'pause') {
+          if (video) video.pause();
+          overlay?.showBuffer(5, () => {
+            void chrome.runtime.sendMessage({ type: 'playback.continue' });
+          });
+        } else {
+          overlay?.hideBuffer();
+          if (video) void video.play().catch(() => undefined);
+        }
+        break;
+      }
       case 'subtitles.clear':
         overlay?.clearLive();
         break;

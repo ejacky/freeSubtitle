@@ -1,4 +1,4 @@
-import type { OffscreenCommand, OffscreenEvent } from '../lib/messaging/protocol';
+import type { OffscreenCommand, OffscreenDebug, OffscreenEvent } from '../lib/messaging/protocol';
 import { log } from '../lib/log';
 
 /**
@@ -11,6 +11,7 @@ export class OffscreenManager {
   private waiters: Array<(port: chrome.runtime.Port) => void> = [];
   private rejecters: Array<(err: Error) => void> = [];
   private eventListeners = new Set<(event: OffscreenEvent) => void>();
+  lastDebug?: OffscreenDebug;
 
   onEvent(listener: (event: OffscreenEvent) => void): () => void {
     this.eventListeners.add(listener);
@@ -36,6 +37,7 @@ export class OffscreenManager {
         for (const resolve of waiters) resolve(port);
       }
       if (message?.type === 'pong') return;
+      if (message?.type === 'debug.status') this.lastDebug = message.data;
       for (const listener of this.eventListeners) {
         try {
           listener(message);
@@ -104,6 +106,10 @@ export class OffscreenManager {
     } catch (err) {
       log('warn', 'offscreen.post_failed', { type: message.type, error: String(err) });
     }
+  }
+
+  requestDebug(): void {
+    this.post({ type: 'debug.status' });
   }
 
   async close(): Promise<void> {

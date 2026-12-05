@@ -1,124 +1,113 @@
-import type { Mode, SessionView, SettingsView } from '../../types';
+import type { SessionView, SettingsView, TrackSummary } from '../../types';
 import type { Settings } from '../../lib/settings/schema';
-import type { StartResult } from '../../lib/messaging/protocol';
+import type { StartResult, TrackLookupResult } from '../../lib/messaging/protocol';
 import { sendRuntime } from '../../lib/messaging/protocol';
 
 const statusDot = document.getElementById('statusDot') as HTMLSpanElement;
 const statusText = document.getElementById('statusText') as HTMLDivElement;
 const detail = document.getElementById('detail') as HTMLDivElement;
-const modeSelect = document.getElementById('modeSelect') as HTMLSelectElement;
 const startBtn = document.getElementById('startBtn') as HTMLButtonElement;
+const continueBtn = document.getElementById('continueBtn') as HTMLButtonElement;
 const stopBtn = document.getElementById('stopBtn') as HTMLButtonElement;
 const notice = document.getElementById('notice') as HTMLDivElement;
-const providerList = document.getElementById('providerList') as HTMLDivElement;
 const optionsLink = document.getElementById('optionsLink') as HTMLButtonElement;
+const debugLink = document.getElementById('debugLink') as HTMLButtonElement;
 const stats = document.getElementById('stats') as HTMLSpanElement;
+const setup = document.getElementById('setup') as HTMLDivElement;
+const setupDetail = document.getElementById('setupDetail') as HTMLDivElement;
+const cacheCard = document.getElementById('cacheCard') as HTMLDivElement;
+const cacheTitle = document.getElementById('cacheTitle') as HTMLDivElement;
+const cacheDetail = document.getElementById('cacheDetail') as HTMLDivElement;
 
 let settings: Settings | null = null;
 let view: SessionView | null = null;
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let lookup: TrackLookupResult | null = null;
 let busy = false;
-let unsupported = false;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 function setNotice(message: string, error = false): void {
-  if (!message) {
-    notice.hidden = true;
-    notice.textContent = '';
-    return;
-  }
-  notice.hidden = false;
+  notice.hidden = !message;
   notice.textContent = message;
   notice.classList.toggle('error', error);
 }
 
-function activeTab(): Promise<chrome.tabs.Tab | undefined> {
-  return chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => tabs[0]);
+async function activeTab(): Promise<chrome.tabs.Tab | undefined> {
+  return (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
 }
 
 function supportedUrl(url?: string): boolean {
-  if (!url) return true;
-  return /^https?:/i.test(url);
+  return !url || /^https?:/i.test(url);
 }
 
 function render(): void {
   if (!settings) return;
-  modeSelect.value = settings.pipeline.mode;
   const active = Boolean(view?.active);
   const state = view?.state ?? 'idle';
+  const track: TrackSummary | undefined = view?.track ?? lookup?.track;
+  const complete = track?.found && track.status === 'complete';
+  const partial = track?.found && track.status === 'partial';
+  const keysReady = Boolean((settings as Settings & { __keysReady?: boolean }).__keysReady);
+  const usable = Math.round((track?.usable ?? 0) * 100);
 
   statusDot.className = 'dot';
-  if (!active) {
-    statusDot.classList.add('ok');
-    statusText.textContent = '就绪';
-    detail.textContent = '打开一个视频页面，点击下方按钮开始。';
-  } else if (state === 'starting') {
-    statusDot.classList.add('busy');
-    statusText.textContent = '正在启动…';
-    detail.textContent = view?.detail ?? '正在连接标签页音频';
-  } else if (state === 'error') {
-    statusDot.classList.add('bad');
-    statusText.textContent = '启动失败';
-    detail.textContent = view?.detail ?? '请打开设置检查服务配置。';
-  } else if (state === 'degraded') {
-    statusDot.classList.add('warn');
-    statusText.textContent = '降级运行';
-    detail.textContent = view?.detail ?? '部分服务不可用，已尝试降级。';
-  } else {
-    statusDot.classList.add('busy');
-    statusText.textContent = active ? '翻译中' : '就绪';
-    detail.textContent = view?.detail ?? '正在查找视频…';
+  setup.hidden = keysReady;
+  if (!keysReady) {
+    setupDetail.textContent = '需要 Groq 与 OpenCode Go 两个 Key；旧版本配置不再兼容。';
   }
 
-  startBtn.hidden = active;
-  stopBtn.hidden = !active;
-  startBtn.disabled = busy || !settings.privacy.consentAccepted || unsupported;
-
-  if (!settings.privacy.consentAccepted) {
-    setNotice('请先在设置中确认隐私说明，再开始翻译。', false);
-  } else if (!notice.hidden && notice.classList.contains('error')) {
-    // keep the last error until the next action
-  } else {
-    setNotice('');
-  }
-
-  if (active && view?.stats) {
-    const minutes = Math.max(1, Math.round((Date.now() - view.stats.startedAt) / 60000));
-    const tokens = view.stats.inputTokens + view.stats.outputTokens;
-    const level = Math.round((view.audioLevel ?? 0) * 100);
-    stats.textContent = `${minutes} 分钟 · ${view.stats.translatedCues} 条 · ${
-      view.stats.asrSegments > 0 ? `${view.stats.asrSegments} 段` : ''
-    } · ${tokens > 0 ? `${tokens} tok` : '—'} · 音频 ${level}%`;
-  } else {
-    stats.textContent = '';
-  }
-
-  providerList.textContent = '';
-  const providers = view?.providers ?? [];
-  if (providers.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'provider';
-    empty.textContent = '暂无服务配置';
-    providerList.append(empty);
+  if (active) {
+    statusDot.classList.add(state === 'error' ? 'bad' : state === 'degraded' ? 'warn' : 'busy');
+    statusText.textContent = view?.autoPaused ? '字幕落后，已暂停' : '翻译中';
+    detail.textContent = view?.detail ?? '';
+    startBtn.hidden = true;
+    stopBtn.hidden = false;
+    continueBtn.hidden = !view?.autoPaused;
+    cacheCard.hidden = true;
+    if (view?.stats) {
+      const minutes = Math.max(1, Math.round((Date.now() - view.stats.startedAt) / 60000));
+      const level = Math.round((view.audioLevel ?? 0) * 100);
+      stats.textContent = `${minutes} 分钟 · ${view.stats.translatedCues} 条 · 音频 ${level}%`;
+    }
     return;
   }
-  for (const provider of providers) {
-    const row = document.createElement('div');
-    row.className = 'provider';
-    const dot = document.createElement('span');
-    dot.className = 'pdot';
-    if (provider.skippedReason) dot.classList.add('bad');
-    else if (provider.cooldownUntil && provider.cooldownUntil > Date.now()) dot.classList.add('warn');
-    else if (provider.ok === true) dot.classList.add('ok');
-    else if (provider.ok === false) dot.classList.add('bad');
-    const name = document.createElement('span');
-    name.className = 'pname';
-    name.textContent = provider.label;
-    const meta = document.createElement('span');
-    meta.className = 'pmeta';
-    meta.textContent = provider.skippedReason ?? provider.lastError ?? provider.kind;
-    meta.title = meta.textContent;
-    row.append(dot, name, meta);
-    providerList.append(row);
+
+  startBtn.hidden = false;
+  stopBtn.hidden = true;
+  continueBtn.hidden = true;
+  stats.textContent = '';
+  if (!settings.privacy.consentAccepted || !keysReady) {
+    statusDot.classList.add('warn');
+    statusText.textContent = '还需完成设置';
+    detail.textContent = !settings.privacy.consentAccepted ? '请先同意隐私说明。' : '请先填写两个 Key 并测试。';
+    startBtn.textContent = '去完成设置';
+    startBtn.dataset.action = 'settings';
+    cacheCard.hidden = true;
+    return;
+  }
+
+  startBtn.dataset.action = 'start';
+  if (complete) {
+    statusDot.classList.add('ok');
+    statusText.textContent = '缓存已就绪';
+    detail.textContent = '第二次播放只读缓存，不再调用 ASR/翻译。';
+    startBtn.textContent = usable < 100 ? `播放中文字幕（中文 ${usable}%）` : '播放中文字幕';
+    cacheCard.hidden = false;
+    cacheTitle.textContent = usable < 100 ? `中文覆盖 ${usable}%` : '完整缓存';
+    cacheDetail.textContent = usable < 100 ? '存在未翻译片段；播放时保留原文。' : '可以直接实时显示。';
+  } else if (partial) {
+    statusDot.classList.add('warn');
+    statusText.textContent = `已有部分缓存（${Math.round((track?.progress ?? 0) * 100)}%）`;
+    detail.textContent = '已有缓存立即显示；缺失部分从当前位置补，不回溯；补全会调用 API。';
+    startBtn.textContent = '开始翻译（已有缓存直接显示）';
+    cacheCard.hidden = false;
+    cacheTitle.textContent = `部分缓存 · ${track?.cues ?? 0} 条`;
+    cacheDetail.textContent = '可能需再次播放才能补完。';
+  } else {
+    statusDot.classList.add('ok');
+    statusText.textContent = '第一次播放';
+    detail.textContent = '从当前播放位置实时翻译，并写入缓存；当前位置已有缓存会立即显示。';
+    startBtn.textContent = '开始翻译';
+    cacheCard.hidden = true;
   }
 }
 
@@ -127,12 +116,19 @@ async function load(): Promise<void> {
     const data = await sendRuntime<SettingsView>({ type: 'settings.get' });
     settings = data.settings;
     view = data.session;
-    render();
     const tab = await activeTab();
-    unsupported = Boolean(tab && !supportedUrl(tab.url));
-    if (unsupported) {
+    if (tab?.id) {
+      lookup = await sendRuntime<TrackLookupResult>({ type: 'track.lookup', tabId: tab.id });
+    }
+    // settings.get does not return secret keys; the presence flags do.
+    const keysReady = Boolean(data.secrets.groq) && Boolean(data.secrets['opencode-go']);
+    (settings as Settings & { __keysReady?: boolean }).__keysReady = keysReady;
+    render();
+    if (tab && !supportedUrl(tab.url)) {
       setNotice('当前页面不是普通网页，无法注入字幕。', true);
       startBtn.disabled = true;
+    } else {
+      startBtn.disabled = busy;
     }
   } catch (err) {
     setNotice(`无法连接扩展后台：${String(err)}`, true);
@@ -140,18 +136,21 @@ async function load(): Promise<void> {
 }
 
 async function start(): Promise<void> {
-  if (!settings || busy) return;
+  if (busy) return;
+  if (startBtn.dataset.action === 'settings') {
+    chrome.runtime.openOptionsPage();
+    return;
+  }
   busy = true;
   startBtn.disabled = true;
-  setNotice('');
   try {
     const tab = await activeTab();
     if (!tab?.id) throw new Error('找不到当前标签页');
-    if (!supportedUrl(tab.url)) throw new Error('当前页面不支持扩展字幕');
-
-    const mode = modeSelect.value as Mode;
+    if (!lookup?.video) throw new Error('当前页面没有找到可翻译的视频');
+    const track = lookup?.track;
+    const intent = track?.found && track.status === 'complete' ? 'cached' : 'live';
     let streamId = '';
-    if (mode !== 'captions') {
+    if (intent === 'live') {
       await sendRuntime({ type: 'session.prepare' });
       streamId = await new Promise<string>((resolve, reject) => {
         chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id }, (id) => {
@@ -165,7 +164,9 @@ async function start(): Promise<void> {
       type: 'session.start',
       tabId: tab.id,
       streamId,
-      mode,
+      mode: 'audio',
+      intent,
+      mediaKey: lookup?.mediaKey,
     });
     if (!result?.ok) throw new Error(result?.error ?? '启动失败');
     await load();
@@ -173,6 +174,7 @@ async function start(): Promise<void> {
     setNotice(String(err instanceof Error ? err.message : err), true);
   } finally {
     busy = false;
+    startBtn.disabled = false;
     render();
   }
 }
@@ -180,44 +182,22 @@ async function start(): Promise<void> {
 async function stop(): Promise<void> {
   if (busy) return;
   busy = true;
-  try {
-    await sendRuntime({ type: 'session.stop' });
-    await load();
-  } catch (err) {
-    setNotice(String(err instanceof Error ? err.message : err), true);
-  } finally {
-    busy = false;
-    render();
-  }
+  try { await sendRuntime({ type: 'session.stop' }); await load(); }
+  catch (err) { setNotice(String(err), true); }
+  finally { busy = false; render(); }
 }
 
 startBtn.addEventListener('click', () => void start());
 stopBtn.addEventListener('click', () => void stop());
+continueBtn.addEventListener('click', async () => {
+  await sendRuntime({ type: 'playback.continue' });
+  await load();
+});
 optionsLink.addEventListener('click', () => chrome.runtime.openOptionsPage());
-
-modeSelect.addEventListener('change', async () => {
-  if (!settings) return;
-  const next: Settings = {
-    ...settings,
-    pipeline: { ...settings.pipeline, mode: modeSelect.value as Mode },
-  };
-  settings = next;
-  try {
-    const response = await sendRuntime<{ ok: boolean; settings?: Settings }>({
-      type: 'settings.update',
-      settings: next,
-    });
-    if (response?.settings) settings = response.settings;
-  } catch {
-    // The popup can still start with the chosen mode locally.
-  }
+debugLink.addEventListener('click', () => {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('debug.html') });
 });
 
 void load();
-pollTimer = setInterval(() => {
-  void load().catch(() => undefined);
-}, 1000);
-
-window.addEventListener('unload', () => {
-  if (pollTimer) clearInterval(pollTimer);
-});
+pollTimer = setInterval(() => { void load().catch(() => undefined); }, 1000);
+window.addEventListener('unload', () => { if (pollTimer) clearInterval(pollTimer); });

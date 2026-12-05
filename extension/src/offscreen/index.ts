@@ -76,6 +76,28 @@ function handleCommand(message: OffscreenCommand): void {
       capture?.stop();
       capture = null;
       break;
+    case 'capture.pause':
+      capture?.pause();
+      break;
+    case 'capture.resume':
+      capture?.resume();
+      break;
+    case 'debug.status':
+      send({
+        type: 'debug.status',
+        data: {
+          at: Date.now(),
+          ...(capture?.debugStatus() ?? {
+            active: false,
+            paused: false,
+            segmentCount: 0,
+            lastSegmentBytes: 0,
+            lastT0: 0,
+            lastT1: 0,
+          }),
+        },
+      });
+      break;
     case 'capture.generation':
       capture?.setGeneration(message.generation);
       break;

@@ -66,5 +66,6 @@ export interface Settings {
   };
   ui: {
     showStatus: boolean;
+    autoPause: boolean;
   };
 }

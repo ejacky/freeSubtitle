@@ -91,11 +91,15 @@ export class VideoRegistry {
       width: Math.round(width),
       height: Math.round(height),
       paused: video.paused,
+      muted: video.muted,
       currentTime: video.currentTime,
       duration: Number.isFinite(video.duration) ? video.duration : 0,
       title: document.title,
       src: video.currentSrc || video.src || undefined,
       drm: Boolean(mediaKeys),
+      pageUrl: location.href,
+      videoIndex: Math.max(0, Array.from(document.querySelectorAll('video')).indexOf(video)),
+      ended: video.ended,
     };
   }
 
@@ -193,7 +197,7 @@ export class VideoRegistry {
       if (this.current === video) this.callbacks.onSourceChange(this.info(video));
     };
     video.addEventListener('timeupdate', onTime);
-    video.addEventListener('seeking', onSeek);
+    video.addEventListener('seeked', onSeek);
     video.addEventListener('play', onState);
     video.addEventListener('pause', onState);
     video.addEventListener('ratechange', onState);
@@ -203,7 +207,7 @@ export class VideoRegistry {
     video.addEventListener('emptied', onSourceChange);
     (video as HTMLVideoElement & { __freeSubtitleDetach?: () => void }).__freeSubtitleDetach = () => {
       video.removeEventListener('timeupdate', onTime);
-      video.removeEventListener('seeking', onSeek);
+      video.removeEventListener('seeked', onSeek);
       video.removeEventListener('play', onState);
       video.removeEventListener('pause', onState);
       video.removeEventListener('ratechange', onState);

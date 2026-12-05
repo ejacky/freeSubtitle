@@ -1,4 +1,5 @@
 export type Mode = 'auto' | 'captions' | 'audio';
+export type SessionIntent = 'live' | 'cached';
 export type Layout = 'bilingual' | 'zh' | 'source';
 export type SessionState =
   | 'idle'
@@ -20,7 +21,7 @@ export interface Cue {
 export interface TranslatedCue {
   id: string;
   zh: string;
-  status: 'ok' | 'failed' | 'source';
+  status: 'ok' | 'pending' | 'failed' | 'source';
   provider?: string;
 }
 
@@ -29,11 +30,15 @@ export interface VideoInfo {
   width: number;
   height: number;
   paused: boolean;
+  muted?: boolean;
   currentTime: number;
   duration: number;
   title?: string;
   src?: string;
   drm: boolean;
+  pageUrl?: string;
+  videoIndex?: number;
+  ended?: boolean;
 }
 
 export interface CaptionInfo {
@@ -49,6 +54,41 @@ export interface LiveLine {
   t0: number;
   t1: number;
   status: 'ok' | 'pending' | 'failed' | 'source';
+}
+
+export interface TrackCue {
+  id: string;
+  start: number;
+  end: number;
+  src: string;
+  zh: string;
+  status: 'pending' | 'ok' | 'failed' | 'source';
+}
+
+export interface TrackRecord {
+  version: 1;
+  mediaKey: string;
+  pageUrl: string;
+  title: string;
+  duration: number;
+  sourceLang: 'ja';
+  targetLang: 'zh-CN';
+  cues: TrackCue[];
+  processedChunks: number[];
+  status: 'partial' | 'complete';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TrackSummary {
+  found: boolean;
+  mediaKey?: string;
+  duration?: number;
+  cues?: number;
+  progress?: number;
+  usable?: number;
+  status?: TrackRecord['status'];
+  updatedAt?: number;
 }
 
 export interface SessionStats {
@@ -82,6 +122,10 @@ export interface SessionView {
   providers: ProviderRuntimeStatus[];
   audioLevel?: number;
   startedAt?: number;
+  intent?: SessionIntent;
+  track?: TrackSummary;
+  autoPaused?: boolean;
+  buffering?: boolean;
 }
 
 export interface Notice {

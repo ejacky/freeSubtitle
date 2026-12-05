@@ -20,10 +20,18 @@ export class TabAudioCapture {
   private worklet: AudioWorkletNode | null = null;
   private processor: ScriptProcessorNode | null = null;
   private vad: VadSegmenter | null = null;
+  private vadConfig: VadConfig | null = null;
+  private paused = false;
   private generation = 0;
   private seq = 0;
   private lastLevelAt = 0;
   private active = false;
+  private segmentCount = 0;
+  private lastSegmentBytes = 0;
+  private lastT0 = 0;
+  private lastT1 = 0;
+  private lastError: string | undefined;
+  private lastLevel = 0;
 
   constructor(private readonly callbacks: CaptureCallbacks) {}
 
@@ -31,11 +39,41 @@ export class TabAudioCapture {
     return this.active;
   }
 
+  debugStatus() {
+    const track = this.stream?.getAudioTracks()[0];
+    const settings = track?.getSettings();
+    return {
+      active: this.active,
+      paused: this.paused,
+      segmentCount: this.segmentCount,
+      lastSegmentBytes: this.lastSegmentBytes,
+      lastT0: this.lastT0,
+      lastT1: this.lastT1,
+      captureContextState: this.captureCtx?.state,
+      playbackContextState: this.playbackCtx?.state,
+      trackLabel: track?.label,
+      sampleRate: settings?.sampleRate,
+      channelCount: settings?.channelCount,
+      lastError: this.lastError,
+      streamActive: track?.readyState === 'live',
+      processorMode: this.worklet ? 'worklet' : this.processor ? 'script' : 'none',
+      lastLevel: this.lastLevel,
+      vad: this.vadConfig ?? undefined,
+    };
+  }
+
   async start(streamId: string, vadConfig: VadConfig): Promise<void> {
     this.stop();
     this.active = true;
+    this.paused = false;
+    this.vadConfig = vadConfig;
     this.generation = 0;
     this.seq = 0;
+    this.segmentCount = 0;
+    this.lastSegmentBytes = 0;
+    this.lastT0 = 0;
+    this.lastT1 = 0;
+    this.lastError = undefined;
 
     try {
       const constraints = {
@@ -44,9 +82,6 @@ export class TabAudioCapture {
             chromeMediaSource: 'tab',
             chromeMediaSourceId: streamId,
           },
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
         },
         video: false,
       } as unknown as MediaStreamConstraints;
@@ -70,6 +105,10 @@ export class TabAudioCapture {
 
       this.vad = new VadSegmenter(vadConfig, (segment) => {
         const wav = encodeWav(segment.samples);
+        this.segmentCount++;
+        this.lastSegmentBytes = wav.byteLength;
+        this.lastT0 = segment.t0;
+        this.lastT1 = segment.t1;
         this.callbacks.onSegment(wav, segment, this.generation);
       });
 
@@ -116,6 +155,7 @@ export class TabAudioCapture {
     } catch (err) {
       this.stop();
       const message = String(err instanceof Error ? err.message : err);
+      this.lastError = message;
       const code = /NotAllowed|Permission/i.test(message)
         ? 'capture.permission'
         : /NotFound|Requested device/i.test(message)
@@ -134,6 +174,8 @@ export class TabAudioCapture {
       // ignore
     }
     this.vad = null;
+    this.vadConfig = null;
+    this.paused = false;
     this.worklet?.disconnect();
     this.worklet = null;
     this.processor?.disconnect();
@@ -151,6 +193,24 @@ export class TabAudioCapture {
     this.vad?.reset();
   }
 
+  pause(): void {
+    if (!this.active || this.paused) return;
+    this.paused = true;
+    try { this.vad?.flush(); } catch { /* ignore */ }
+    this.vad = null;
+  }
+
+  resume(): void {
+    if (!this.active || !this.paused) return;
+    this.paused = false;
+    if (this.vadConfig) {
+      this.vad = new VadSegmenter(this.vadConfig, (segment) => {
+        const wav = encodeWav(segment.samples);
+        this.callbacks.onSegment(wav, segment, this.generation);
+      });
+    }
+  }
+
   private async createCaptureContext(): Promise<AudioContext> {
     try {
       return new AudioContext({ sampleRate: 16000, latencyHint: 'interactive' });
@@ -160,12 +220,13 @@ export class TabAudioCapture {
   }
 
   private consume(samples: Float32Array): void {
-    if (!this.active || !this.vad) return;
+    if (!this.active || this.paused || !this.vad) return;
     this.vad.push(samples);
     const now = performance.now();
     if (now - this.lastLevelAt > 400) {
       this.lastLevelAt = now;
-      this.callbacks.onLevel(rms(samples));
+      this.lastLevel = rms(samples);
+      this.callbacks.onLevel(this.lastLevel);
     }
   }
 }

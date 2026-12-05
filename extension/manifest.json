@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "freeSubtitle — 网页视频中文字幕",
-  "version": "0.1.2",
-  "description": "把网页视频的外语字幕/语音翻译成中文，覆盖在视频上。支持字幕轨优先与标签页音频识别。",
+  "version": "0.2.0",
+  "description": "把在线视频的日语语音翻译成简体中文字幕，第一次实时缓存，第二次直接播放。",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",
@@ -13,14 +13,7 @@
   ],
   "host_permissions": [
     "https://opencode.ai/*",
-    "https://api.groq.com/*",
-    "https://api.openai.com/*",
-    "http://127.0.0.1/*",
-    "http://localhost/*"
-  ],
-  "optional_host_permissions": [
-    "https://*/*",
-    "http://*/*"
+    "https://api.groq.com/*"
   ],
   "background": {
     "service_worker": "background.js",

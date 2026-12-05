@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>freeSubtitle 诊断</title>
+    <link rel="stylesheet" href="./ui/debug.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>freeSubtitle 诊断</h1>
+        <p id="sub">加载中…</p>
+      </div>
+      <div class="actions">
+        <button id="refresh" class="primary" type="button">刷新</button>
+        <button id="copySummary" class="mini" type="button">复制可读摘要</button>
+        <button id="copyJson" class="mini" type="button">复制 JSON</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="card page-card">
+        <h2>正在翻译的页面</h2>
+        <div id="page"></div>
+      </section>
+
+      <section class="card cue-card">
+        <h2>当前字幕</h2>
+        <div id="cue"></div>
+      </section>
+
+      <section class="card" id="problemsCard">
+        <h2>可能的问题</h2>
+        <div id="problems"></div>
+      </section>
+
+      <section class="card">
+        <h2>音频管线</h2>
+        <div id="pipeline" class="pipeline"></div>
+      </section>
+
+      <section class="card">
+        <h2>音频 / Capture</h2>
+        <div id="audio"></div>
+      </section>
+
+      <section class="card">
+        <h2>Provider / Key</h2>
+        <div class="actions">
+          <button id="testGroq" class="mini" type="button">测试 Groq</button>
+          <span id="groqStatus" class="muted"></span>
+          <button id="testOpenCode" class="mini" type="button">测试 OpenCode</button>
+          <span id="opencodeStatus" class="muted"></span>
+        </div>
+        <div id="providers"></div>
+      </section>
+
+      <section class="card">
+        <h2>缓存</h2>
+        <div id="cache"></div>
+        <div class="actions">
+          <button id="clearCache" class="mini danger" type="button">清空全部字幕缓存</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>最近错误 / 日志</h2>
+        <div id="lastError" class="error-line"></div>
+        <div class="actions"><button id="clearLogs" class="mini" type="button">清空显示</button></div>
+        <div id="logs" class="log-list"></div>
+      </section>
+
+      <details class="card raw-card">
+        <summary>原始诊断 JSON</summary>
+        <pre id="raw"></pre>
+      </details>
+    </main>
+    <script type="module" src="./ui/debug.js"></script>
+  </body>
+</html>

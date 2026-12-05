@@ -1,4 +1,4 @@
-import type { Cue, Layout, LiveLine, TranslatedCue } from '../types';
+import type { Cue, Layout, LiveLine, TrackCue, TranslatedCue } from '../types';
 import type { Settings } from '../lib/settings/schema';
 
 const HOST_ID = 'free-subtitle-overlay-host';
@@ -52,6 +52,20 @@ const CSS = `
 .src:empty { display: none; }
 .zh-text:empty { display: none; }
 .zh.pending { color: #e2e8f0; font-weight: 500; }
+.source-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.85);
+  color: #fff;
+  font-size: calc(var(--fs-size, 28px) * 0.38);
+  font-weight: 600;
+  vertical-align: middle;
+  opacity: 0.95;
+}
+.source-badge.cache { background: rgba(22, 163, 74, 0.88); }
+.source-badge.live { background: rgba(37, 99, 235, 0.88); }
 .badge[hidden] { display: none; }
 .badge {
   display: inline-block;
@@ -81,6 +95,33 @@ const CSS = `
   transition: opacity 160ms ease;
 }
 .toast.hidden { display: none; }
+.buffer {
+  position: fixed;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 13px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.96);
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+.buffer.hidden { display: none; }
+.buffer button {
+  pointer-events: auto;
+  border: 1px solid #475569;
+  border-radius: 7px;
+  background: #1e293b;
+  color: #fff;
+  padding: 4px 8px;
+  font: inherit;
+  cursor: pointer;
+}
 `;
 
 export class SubtitleOverlay {
@@ -92,7 +133,11 @@ export class SubtitleOverlay {
   private zhEl: HTMLDivElement | null = null;
   private zhTextEl: HTMLSpanElement | null = null;
   private badgeEl: HTMLSpanElement | null = null;
+  private sourceBadgeEl: HTMLSpanElement | null = null;
+  private cacheCueIds = new Set<string>();
   private toastEl: HTMLDivElement | null = null;
+  private bufferEl: HTMLDivElement | null = null;
+  private bufferTimer?: ReturnType<typeof setInterval>;
   private nativeStyle: HTMLStyleElement | null = null;
 
   private video: HTMLVideoElement | null = null;
@@ -165,6 +210,29 @@ export class SubtitleOverlay {
     this.sortedCues = [...this.sourceCues.values()].sort((a, b) => a.start - b.start);
   }
 
+  loadTrack(cues: TrackCue[]): void {
+    this.sourceCues.clear();
+    this.translated.clear();
+    this.cacheCueIds.clear();
+    for (const cue of cues) {
+      this.cacheCueIds.add(cue.id);
+      this.sourceCues.set(cue.id, {
+        id: cue.id,
+        start: cue.start,
+        end: cue.end,
+        text: cue.src,
+        lang: 'ja',
+      });
+      this.translated.set(cue.id, {
+        id: cue.id,
+        zh: cue.zh,
+        status: cue.status,
+      });
+    }
+    this.sortedCues = [...this.sourceCues.values()].sort((a, b) => a.start - b.start);
+    this.lastKey = '';
+  }
+
   upsert(cues: TranslatedCue[]): void {
     for (const cue of cues) this.translated.set(cue.id, cue);
     this.lastKey = '';
@@ -181,6 +249,7 @@ export class SubtitleOverlay {
     this.sortedCues = [];
     this.translated.clear();
     this.live = [];
+    this.cacheCueIds.clear();
     this.hideCue();
   }
 
@@ -188,6 +257,33 @@ export class SubtitleOverlay {
   clearLive(): void {
     this.live = [];
     this.lastKey = '';
+  }
+
+  showBuffer(seconds: number, onContinue: () => void): void {
+    this.ensureHost();
+    if (!this.bufferEl) return;
+    this.bufferEl.textContent = '字幕生成落后，已暂停 · ';
+    const label = document.createElement('span');
+    label.textContent = `${seconds} 秒后自动继续`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = '继续播放（字幕可能落后）';
+    btn.addEventListener('click', () => { this.hideBuffer(); onContinue(); });
+    this.bufferEl.append(label, btn);
+    this.bufferEl.classList.remove('hidden');
+    if (this.bufferTimer) clearInterval(this.bufferTimer);
+    let left = seconds;
+    this.bufferTimer = setInterval(() => {
+      left--;
+      label.textContent = `${Math.max(0, left)} 秒后自动继续`;
+      if (left <= 0) this.hideBuffer();
+    }, 1000);
+  }
+
+  hideBuffer(): void {
+    if (this.bufferTimer) clearInterval(this.bufferTimer);
+    this.bufferTimer = undefined;
+    this.bufferEl?.classList.add('hidden');
   }
 
   showNotice(message: string, durationMs = 4500): void {
@@ -218,7 +314,11 @@ export class SubtitleOverlay {
     this.zhEl = null;
     this.zhTextEl = null;
     this.badgeEl = null;
+    this.sourceBadgeEl = null;
+    this.cacheCueIds.clear();
     this.toastEl = null;
+    this.bufferEl = null;
+    this.hideBuffer();
     this.nativeStyle?.remove();
     this.nativeStyle = null;
     if (this.toastTimer) clearTimeout(this.toastTimer);
@@ -246,15 +346,20 @@ export class SubtitleOverlay {
     zhLine.className = 'zh';
     const zhText = document.createElement('span');
     zhText.className = 'zh-text';
+    const sourceBadge = document.createElement('span');
+    sourceBadge.className = 'source-badge live';
+    sourceBadge.hidden = true;
     const badge = document.createElement('span');
     badge.className = 'badge';
     badge.hidden = true;
-    zhLine.append(zhText, badge);
+    zhLine.append(zhText, sourceBadge, badge);
     cue.append(src, zhLine);
 
     const toast = document.createElement('div');
     toast.className = 'toast hidden';
-    wrap.append(cue, toast);
+    const buffer = document.createElement('div');
+    buffer.className = 'buffer hidden';
+    wrap.append(cue, toast, buffer);
     shadow.append(wrap);
 
     this.host = host;
@@ -265,7 +370,9 @@ export class SubtitleOverlay {
     this.zhEl = zhLine;
     this.zhTextEl = zhText;
     this.badgeEl = badge;
+    this.sourceBadgeEl = sourceBadge;
     this.toastEl = toast;
+    this.bufferEl = buffer;
 
     this.applySettings();
     this.reparent();
@@ -317,6 +424,27 @@ export class SubtitleOverlay {
     this.raf = requestAnimationFrame(tick);
   }
 
+  private setDebugCue(cue: Cue | undefined, isLive: boolean, pending: boolean): void {
+    if (!this.host) return;
+    const source = isLive ? 'live' : cue && this.cacheCueIds.has(cue.id) ? 'cache' : 'live';
+    const start = isLive ? this.live[0]?.t0 : cue?.start;
+    const end = isLive ? this.live[this.live.length - 1]?.t1 : cue?.end;
+    this.host.dataset.fsVisible = '1';
+    this.host.dataset.fsSource = source;
+    this.host.dataset.fsStart = start !== undefined ? String(start) : '';
+    this.host.dataset.fsEnd = end !== undefined ? String(end) : '';
+    this.host.dataset.fsPending = pending ? '1' : '0';
+  }
+
+  private clearDebugCue(): void {
+    if (!this.host) return;
+    this.host.dataset.fsVisible = '0';
+    delete this.host.dataset.fsSource;
+    delete this.host.dataset.fsStart;
+    delete this.host.dataset.fsEnd;
+    delete this.host.dataset.fsPending;
+  }
+
   private render(): void {
     if (!this.active || !this.cueEl) {
       this.hideCue();
@@ -364,6 +492,11 @@ export class SubtitleOverlay {
       : `cue:${cue!.id}:${this.translated.get(cue!.id)?.zh ?? ''}:${
           this.translated.get(cue!.id)?.status ?? 'pending'
         }:${layout}`;
+    this.setDebugCue(cue, isLive, isLive
+      ? this.live.some((line) => line.status === 'pending')
+      : cue
+        ? this.translated.get(cue.id)?.status === 'pending'
+        : false);
     if (key !== this.lastKey) {
       this.lastKey = key;
       this.paint(cue, isLive, layout);
@@ -383,7 +516,7 @@ export class SubtitleOverlay {
   }
 
   private paint(cue: Cue | undefined, isLive: boolean, layout: Layout): void {
-    if (!this.srcEl || !this.zhEl || !this.zhTextEl || !this.badgeEl) return;
+    if (!this.srcEl || !this.zhEl || !this.zhTextEl || !this.badgeEl || !this.sourceBadgeEl) return;
     let source = '';
     let zh = '';
     let failed = false;
@@ -399,10 +532,24 @@ export class SubtitleOverlay {
       failed = hit?.status === 'failed';
     }
 
+    const pending = isLive
+      ? this.live.some((line) => line.status === 'pending')
+      : cue
+        ? this.translated.get(cue.id)?.status === 'pending'
+        : false;
+    this.sourceBadgeEl.hidden = !(isLive || cue);
+    if (isLive) {
+      this.sourceBadgeEl.textContent = pending ? '实时 · 翻译中' : '实时';
+      this.sourceBadgeEl.className = 'source-badge live';
+    } else if (cue) {
+      const cached = this.cacheCueIds.has(cue.id);
+      this.sourceBadgeEl.textContent = cached ? `缓存 ${cue.start.toFixed(1)}s` : '实时';
+      this.sourceBadgeEl.className = `source-badge ${cached ? 'cache' : 'live'}`;
+    }
     const same = Boolean(zh && source && zh.trim() === source.trim());
     const showSource = !same && (layout !== 'zh' || !zh);
     this.srcEl.textContent = showSource ? source : '';
-    this.zhTextEl.textContent = layout === 'source' ? '' : zh;
+    this.zhTextEl.textContent = layout === 'source' ? '' : (zh || (pending ? '翻译中…' : ''));
     this.zhEl.classList.toggle('pending', !zh && !failed);
 
     if (!zh && failed && layout !== 'source') {
@@ -436,6 +583,7 @@ export class SubtitleOverlay {
 
   private hideCue(): void {
     if (this.cueEl) this.cueEl.classList.add('hidden');
+    this.clearDebugCue();
     this.lastKey = '';
   }
 
