@@ -1,4 +1,4 @@
-# freeSubtitle Chrome 扩展（0.2.4）
+# freeSubtitle Chrome 扩展（0.2.5）
 
 把在线视频的**日语语音**翻译成简体中文字幕。只支持可重放 VOD；不做字幕轨、直播、本地模型或其他语言。
 
