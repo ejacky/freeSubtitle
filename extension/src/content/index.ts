@@ -64,7 +64,8 @@ function init(): void {
       generation++;
       overlay?.clearLive();
       overlay?.hideBuffer();
-      send({ type: 'content.seek', generation });
+      overlay?.showPlaceholder('正在生成字幕…');
+      send({ type: 'content.seek', generation, currentTime: registry.video?.currentTime ?? 0 });
     },
     onState: (info) => {
       if (!sessionStarted) return;

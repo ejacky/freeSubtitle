@@ -242,7 +242,7 @@ export class TranslationService {
 
   async transcribe(
     wav: ArrayBuffer,
-    opts: { language?: string; prompt?: string },
+    opts: { language?: string; prompt?: string; signal?: AbortSignal },
   ): Promise<AsrTranscription | null> {
     const chain = this.built.asr.filter((b) => !b.skippedReason && this.health.isAvailable(b.config.id));
     for (const build of chain) {
@@ -273,14 +273,17 @@ export class TranslationService {
   private async callAsr(
     build: ProviderBuild<AsrProvider>,
     wav: ArrayBuffer,
-    opts: { language?: string; prompt?: string },
+    opts: { language?: string; prompt?: string; signal?: AbortSignal },
   ) {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), Math.max(60_000, this.settings.providers.timeoutMs));
       const onSessionAbort = () => controller.abort();
+      const onItemAbort = () => controller.abort();
       this.sessionAbort.signal.addEventListener('abort', onSessionAbort, { once: true });
+      if (opts.signal?.aborted) controller.abort();
+      else opts.signal?.addEventListener('abort', onItemAbort, { once: true });
       try {
         return await build.provider.transcribe({
           wav,
@@ -299,6 +302,7 @@ export class TranslationService {
       } finally {
         clearTimeout(timeout);
         this.sessionAbort.signal.removeEventListener('abort', onSessionAbort);
+        opts.signal?.removeEventListener('abort', onItemAbort);
       }
     }
     throw lastError;

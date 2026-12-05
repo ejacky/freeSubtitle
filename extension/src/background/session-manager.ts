@@ -25,6 +25,7 @@ interface AsrItem {
   t0: number;
   t1: number;
   generation: number;
+  controller: AbortController;
 }
 
 interface Session {
@@ -53,6 +54,7 @@ interface Session {
   fallbackTimer?: ReturnType<typeof setTimeout>;
   asrQueue: AsrItem[];
   asrInFlight: number;
+  inFlightAsr?: AsrItem;
   asrSeq: number;
   asrProcessing: boolean;
   liveLines: LiveLine[];
@@ -70,6 +72,7 @@ interface Session {
   autoPauseTimer?: ReturnType<typeof setTimeout>;
   lastSeekFrom?: number;
   lastSeekTo?: number;
+  lastSeekAt?: number;
   audioLevelHistory: number[];
   lastSegmentAt?: number;
 }
@@ -278,6 +281,9 @@ export class SessionManager {
     if (session.noAudioTimer) clearTimeout(session.noAudioTimer);
     if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
     session.pauseReasons.clear();
+    session.asrQueue.forEach((item) => item.controller.abort());
+    session.inFlightAsr?.controller.abort();
+    session.asrQueue = [];
     session.service.stop();
     this.offscreen.post({ type: 'capture.stop' });
     await this.send(session, { type: 'session.stopped' }).catch(() => undefined);
@@ -389,7 +395,9 @@ export class SessionManager {
       }
       case 'content.seek': {
         if (frameId !== session.activeFrameId) break;
-        this.handleSeek(session);
+        if (session.lastSeekAt && Date.now() - session.lastSeekAt < 250) break;
+        const time = Number(message.currentTime ?? session.currentTime);
+        this.handleSeek(session, time);
         break;
       }
       default:
@@ -485,6 +493,7 @@ export class SessionManager {
       t0: event.t0,
       t1: event.t1,
       generation: event.generation,
+      controller: new AbortController(),
     });
     if (session.asrQueue.length > MAX_ASR_QUEUE) {
       session.state = 'degraded';
@@ -504,8 +513,10 @@ export class SessionManager {
       ) {
         const item = session.asrQueue.shift()!;
         session.asrInFlight++;
+        session.inFlightAsr = item;
         void this.transcribeOne(session, item).finally(() => {
           session.asrInFlight--;
+          if (session.inFlightAsr === item) session.inFlightAsr = undefined;
           if (this.session === session) void this.processAsr(session);
         });
       }
@@ -516,7 +527,11 @@ export class SessionManager {
 
   private async transcribeOne(session: Session, item: AsrItem): Promise<void> {
     const prompt = truncateToApproxTokens(session.lastContext.at(-1) ?? '', 160);
-    const result = await session.service.transcribe(item.wav, { language: 'ja', prompt });
+    const result = await session.service.transcribe(item.wav, {
+      language: 'ja',
+      prompt,
+      signal: item.controller.signal,
+    });
     if (this.session !== session || item.generation !== session.generation) return;
     if (!result) {
       session.state = 'degraded';
@@ -595,7 +610,8 @@ export class SessionManager {
   private handleTime(session: Session, currentTime: number, paused: boolean, rate: number): void {
     let didSeek = false;
     if (Number.isFinite(currentTime)) {
-      if (session.lastTime > 0 && Math.abs(currentTime - session.lastTime) > 3) {
+      const sinceSeek = session.lastSeekAt ? Date.now() - session.lastSeekAt : Number.POSITIVE_INFINITY;
+      if (session.lastTime > 0 && Math.abs(currentTime - session.lastTime) > 3 && sinceSeek > 500) {
         this.handleSeek(session, currentTime);
         didSeek = true;
       }
@@ -625,8 +641,16 @@ export class SessionManager {
     session.pauseReasons.delete('auto');
     session.pauseReasons.delete('seek');
     session.lastSeekFrom = session.currentTime;
-    if (newTime !== undefined) session.lastSeekTo = newTime;
+    session.lastSeekAt = Date.now();
+    if (newTime !== undefined) {
+      session.lastSeekTo = newTime;
+      session.currentTime = newTime;
+      session.lastTime = newTime;
+      session.captureStartVideoTime = newTime;
+    }
     session.generation++;
+    session.asrQueue.forEach((item) => item.controller.abort());
+    session.inFlightAsr?.controller.abort();
     session.asrQueue = [];
     this.offscreen.post({ type: 'capture.generation', generation: session.generation });
     void this.send(session, { type: 'subtitles.clear' }).catch(() => undefined);

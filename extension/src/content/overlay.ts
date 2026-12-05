@@ -147,6 +147,8 @@ export class SubtitleOverlay {
   private translated = new Map<string, TranslatedCue>();
   private live: LiveLine[] = [];
   private liveAt = 0;
+  private placeholder: string | null = null;
+  private placeholderTimer?: ReturnType<typeof setTimeout>;
   private raf = 0;
   private lastKey = '';
   private toastTimer?: ReturnType<typeof setTimeout>;
@@ -241,7 +243,25 @@ export class SubtitleOverlay {
   setLive(lines: LiveLine[]): void {
     this.live = lines.slice(-2);
     this.liveAt = performance.now();
+    if (this.live.length > 0) this.clearPlaceholder();
     this.lastKey = '';
+  }
+
+  showPlaceholder(text: string, fallbackText = '当前位置没有检测到语音', afterMs = 10000): void {
+    this.placeholder = text;
+    if (this.placeholderTimer) clearTimeout(this.placeholderTimer);
+    this.placeholderTimer = setTimeout(() => {
+      if (!this.placeholder) return;
+      this.placeholder = fallbackText;
+      this.lastKey = '';
+    }, afterMs);
+    this.lastKey = '';
+  }
+
+  clearPlaceholder(): void {
+    if (this.placeholderTimer) clearTimeout(this.placeholderTimer);
+    this.placeholderTimer = undefined;
+    this.placeholder = null;
   }
 
   clear(): void {
@@ -250,6 +270,7 @@ export class SubtitleOverlay {
     this.translated.clear();
     this.live = [];
     this.cacheCueIds.clear();
+    this.clearPlaceholder();
     this.hideCue();
   }
 
@@ -318,6 +339,7 @@ export class SubtitleOverlay {
     this.cacheCueIds.clear();
     this.toastEl = null;
     this.bufferEl = null;
+    this.clearPlaceholder();
     this.hideBuffer();
     this.nativeStyle?.remove();
     this.nativeStyle = null;
@@ -475,10 +497,12 @@ export class SubtitleOverlay {
     const now = performance.now();
     const liveVisible = this.live.length > 0 && now - this.liveAt < 15_000;
     const cue = this.video ? this.findCue(this.video.currentTime) : undefined;
-    if (!cue && !liveVisible) {
+    const showPlaceholder = !cue && !liveVisible && Boolean(this.placeholder);
+    if (!cue && !liveVisible && !showPlaceholder) {
       this.hideCue();
       return;
     }
+    if (cue || liveVisible) this.clearPlaceholder();
 
     const fontPx = Math.round(
       Math.min(42, Math.max(16, rect.height * 0.038 * this.settings.output.fontScale)),
@@ -486,20 +510,27 @@ export class SubtitleOverlay {
     this.host?.style.setProperty('--fs-size', `${fontPx}px`);
 
     const isLive = !cue && liveVisible;
+    const isPlaceholder = !cue && !liveVisible;
     const layout = this.settings.output.layout;
-    const key = isLive
-      ? `live:${this.live.map((line) => `${line.id}:${line.zh}:${line.status}`).join('|')}:${layout}`
-      : `cue:${cue!.id}:${this.translated.get(cue!.id)?.zh ?? ''}:${
-          this.translated.get(cue!.id)?.status ?? 'pending'
-        }:${layout}`;
-    this.setDebugCue(cue, isLive, isLive
-      ? this.live.some((line) => line.status === 'pending')
-      : cue
-        ? this.translated.get(cue.id)?.status === 'pending'
-        : false);
+    const key = isPlaceholder
+      ? `placeholder:${this.placeholder}:${layout}`
+      : isLive
+        ? `live:${this.live.map((line) => `${line.id}:${line.zh}:${line.status}`).join('|')}:${layout}`
+        : `cue:${cue!.id}:${this.translated.get(cue!.id)?.zh ?? ''}:${
+            this.translated.get(cue!.id)?.status ?? 'pending'
+          }:${layout}`;
+    if (isPlaceholder) this.clearDebugCue();
+    else {
+      this.setDebugCue(cue, isLive, isLive
+        ? this.live.some((line) => line.status === 'pending')
+        : cue
+          ? this.translated.get(cue.id)?.status === 'pending'
+          : false);
+    }
     if (key !== this.lastKey) {
       this.lastKey = key;
-      this.paint(cue, isLive, layout);
+      if (isPlaceholder) this.paintPlaceholder(this.placeholder ?? '');
+      else this.paint(cue, isLive, layout);
     }
 
     const cueEl = this.cueEl;
@@ -513,6 +544,15 @@ export class SubtitleOverlay {
       cueEl.style.bottom = `${Math.max(8, window.innerHeight - rect.bottom + 24)}px`;
       cueEl.style.top = 'auto';
     }
+  }
+
+  private paintPlaceholder(text: string): void {
+    if (!this.srcEl || !this.zhEl || !this.zhTextEl || !this.badgeEl || !this.sourceBadgeEl) return;
+    this.srcEl.textContent = text;
+    this.zhTextEl.textContent = '';
+    this.badgeEl.hidden = true;
+    this.sourceBadgeEl.hidden = true;
+    this.zhEl.classList.remove('pending');
   }
 
   private paint(cue: Cue | undefined, isLive: boolean, layout: Layout): void {

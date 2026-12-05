@@ -36,7 +36,7 @@ export type ContentToBackground =
       rate: number;
       generation: number;
     }
-  | { type: 'content.seek'; generation: number }
+  | { type: 'content.seek'; generation: number; currentTime: number }
   | { type: 'content.notice'; notice: Notice }
 
 /** Popup / options -> service worker. */
