@@ -11,12 +11,14 @@ const opencodeStatus = $<HTMLSpanElement>('opencodeStatus');
 const layout = $<HTMLSelectElement>('layout');
 const position = $<HTMLSelectElement>('position');
 const fontScale = $<HTMLInputElement>('fontScale');
+const opacity = $<HTMLInputElement>('opacity');
 const hideNative = $<HTMLInputElement>('hideNative');
 const autoPause = $<HTMLInputElement>('autoPause');
 const consent = $<HTMLInputElement>('consent');
 const clearCache = $<HTMLButtonElement>('clearCache');
 const exportLogs = $<HTMLButtonElement>('exportLogs');
 const openDebug = $<HTMLButtonElement>('openDebug');
+const resetPosition = $<HTMLButtonElement>('resetPosition');
 const cacheState = $<HTMLSpanElement>('cacheState');
 const saveBtn = $<HTMLButtonElement>('saveBtn');
 const saveState = $<HTMLSpanElement>('saveState');
@@ -39,6 +41,7 @@ function readForm(): Settings {
   next.output.layout = layout.value as Settings['output']['layout'];
   next.output.position = position.value as Settings['output']['position'];
   next.output.fontScale = Number(fontScale.value) || 1;
+  next.output.opacity = Number(opacity.value) || 0.5;
   next.output.hideNative = hideNative.checked;
   next.privacy.consentAccepted = consent.checked;
   next.ui.autoPause = autoPause.checked;
@@ -90,6 +93,7 @@ async function init(): Promise<void> {
   layout.value = settings.output.layout;
   position.value = settings.output.position;
   fontScale.value = String(settings.output.fontScale);
+  opacity.value = String(settings.output.opacity);
   hideNative.checked = settings.output.hideNative;
   autoPause.checked = settings.ui.autoPause ?? true;
   consent.checked = settings.privacy.consentAccepted;
@@ -118,5 +122,11 @@ exportLogs.addEventListener('click', async () => {
 });
 openDebug.addEventListener('click', () => {
   void chrome.tabs.create({ url: chrome.runtime.getURL('debug.html') });
+});
+resetPosition.addEventListener('click', async () => {
+  const all = await chrome.storage.local.get(null);
+  const keys = Object.keys(all).filter((key) => key.startsWith('fs-overlay-pos:'));
+  if (keys.length > 0) await chrome.storage.local.remove(keys);
+  showToast('字幕位置已恢复默认');
 });
 void init().catch((err) => showToast(String(err), true));

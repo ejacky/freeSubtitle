@@ -38,6 +38,8 @@ describe('mergeSettings', () => {
   it('fills missing fields', () => {
     const merged = mergeSettings({});
     expect(merged.version).toBe(2);
+    expect(merged.output.layout).toBe('compact');
+    expect(merged.output.opacity).toBe(0.5);
     expect(merged.ui.autoPause).toBe(true);
   });
 });

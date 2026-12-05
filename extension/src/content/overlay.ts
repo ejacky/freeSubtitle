@@ -1,5 +1,6 @@
 import type { Cue, Layout, LiveLine, TrackCue, TranslatedCue } from '../types';
 import type { Settings } from '../lib/settings/schema';
+import { bottomSafeOffset, clampOverlayBottom, shouldShowSource } from '../lib/subtitle-layout';
 
 const HOST_ID = 'free-subtitle-overlay-host';
 const NATIVE_STYLE_ID = 'free-subtitle-native-hide';
@@ -51,6 +52,43 @@ const CSS = `
 }
 .src:empty { display: none; }
 .zh-text:empty { display: none; }
+.cue.compact .src {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+}
+.cue.compact .zh-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.drag-handle {
+  pointer-events: auto;
+  position: absolute;
+  left: 50%;
+  top: -9px;
+  transform: translateX(-50%);
+  width: 42px;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  cursor: ns-resize;
+  touch-action: none;
+}
+.drag-handle::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.8);
+  transform: translate(-50%, -50%);
+}
 .zh.pending { color: #e2e8f0; font-weight: 500; }
 .source-badge {
   display: inline-block;
@@ -147,6 +185,19 @@ export class SubtitleOverlay {
   private translated = new Map<string, TranslatedCue>();
   private live: LiveLine[] = [];
   private liveAt = 0;
+  private dragEl: HTMLDivElement | null = null;
+  private customRatio: number | null = null;
+  private dragStart: { y: number; ratio: number } | null = null;
+  private dragMove = (event: PointerEvent) => this.onDragMove(event);
+  private dragEnd = () => this.onDragEnd();
+  private onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area !== 'local') return;
+    const key = this.storageKey();
+    if (!(key in changes)) return;
+    const ratio = changes[key]?.newValue?.ratio;
+    this.customRatio = typeof ratio === 'number' && Number.isFinite(ratio) ? ratio : null;
+    this.lastKey = '';
+  };
   private placeholder: string | null = null;
   private placeholderTimer?: ReturnType<typeof setTimeout>;
   private raf = 0;
@@ -331,6 +382,14 @@ export class SubtitleOverlay {
     this.shadow = null;
     this.wrap = null;
     this.cueEl = null;
+    this.dragEl = null;
+    this.dragStart = null;
+    window.removeEventListener('pointermove', this.dragMove);
+    try {
+      chrome.storage.onChanged.removeListener(this.onStorageChanged);
+    } catch {
+      // ignore
+    }
     this.srcEl = null;
     this.zhEl = null;
     this.zhTextEl = null;
@@ -344,6 +403,60 @@ export class SubtitleOverlay {
     this.nativeStyle?.remove();
     this.nativeStyle = null;
     if (this.toastTimer) clearTimeout(this.toastTimer);
+  }
+
+  private storageKey(): string {
+    return `fs-overlay-pos:${location.origin}`;
+  }
+
+  private loadCustomPosition(): void {
+    try {
+      void chrome.storage.local.get(this.storageKey()).then((value) => {
+        const ratio = value[this.storageKey()]?.ratio;
+        if (typeof ratio === 'number' && Number.isFinite(ratio)) {
+          this.customRatio = ratio;
+          this.lastKey = '';
+        }
+      }).catch(() => undefined);
+    } catch {
+      // content scripts may run in an unusual frame; keep default position
+    }
+  }
+
+  private onDragStart(event: PointerEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!this.cueEl) return;
+    const rect = this.video?.getBoundingClientRect();
+    if (!rect) return;
+    this.dragStart = {
+      y: event.clientY,
+      ratio: this.customRatio ?? Math.min(0.9, Math.max(0.06, (rect.bottom - this.cueEl.getBoundingClientRect().bottom) / rect.height)),
+    };
+    this.dragEl?.setPointerCapture?.(event.pointerId);
+    window.addEventListener('pointermove', this.dragMove);
+    window.addEventListener('pointerup', this.dragEnd, { once: true });
+  }
+
+  private onDragMove(event: PointerEvent): void {
+    if (!this.dragStart || !this.video) return;
+    const rect = this.video.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const ratio = this.dragStart.ratio + (this.dragStart.y - event.clientY) / rect.height;
+    this.customRatio = Math.max(-2, Math.min(2, ratio));
+    this.lastKey = '';
+  }
+
+  private onDragEnd(): void {
+    if (this.customRatio !== null) {
+      try {
+        void chrome.storage.local.set({ [this.storageKey()]: { ratio: this.customRatio } }).catch(() => undefined);
+      } catch {
+        // ignore
+      }
+    }
+    this.dragStart = null;
+    window.removeEventListener('pointermove', this.dragMove);
   }
 
   /* ------------------------------------------------------------------ */
@@ -375,7 +488,11 @@ export class SubtitleOverlay {
     badge.className = 'badge';
     badge.hidden = true;
     zhLine.append(zhText, sourceBadge, badge);
-    cue.append(src, zhLine);
+    const drag = document.createElement('div');
+    drag.className = 'drag-handle';
+    drag.title = '拖动字幕位置';
+    drag.addEventListener('pointerdown', (event) => this.onDragStart(event));
+    cue.append(src, zhLine, drag);
 
     const toast = document.createElement('div');
     toast.className = 'toast hidden';
@@ -388,6 +505,7 @@ export class SubtitleOverlay {
     this.shadow = shadow;
     this.wrap = wrap;
     this.cueEl = cue;
+    this.dragEl = drag;
     this.srcEl = src;
     this.zhEl = zhLine;
     this.zhTextEl = zhText;
@@ -395,6 +513,12 @@ export class SubtitleOverlay {
     this.sourceBadgeEl = sourceBadge;
     this.toastEl = toast;
     this.bufferEl = buffer;
+    this.loadCustomPosition();
+    try {
+      chrome.storage.onChanged.addListener(this.onStorageChanged);
+    } catch {
+      // ignore
+    }
 
     this.applySettings();
     this.reparent();
@@ -537,11 +661,16 @@ export class SubtitleOverlay {
     cueEl.classList.remove('hidden');
     cueEl.style.maxWidth = `${Math.max(220, Math.min(rect.width * 0.92, 1280))}px`;
     cueEl.style.left = `${rect.left + rect.width / 2}px`;
-    if (this.settings.output.position === 'top') {
+    if (this.customRatio !== null) {
+      const cueHeight = cueEl.getBoundingClientRect().height || cueEl.offsetHeight || 1;
+      const desired = window.innerHeight - rect.bottom + rect.height * this.customRatio;
+      cueEl.style.top = 'auto';
+      cueEl.style.bottom = `${clampOverlayBottom(desired, window.innerHeight, cueHeight)}px`;
+    } else if (this.settings.output.position === 'top') {
       cueEl.style.top = `${Math.max(8, rect.top + 24)}px`;
       cueEl.style.bottom = 'auto';
     } else {
-      cueEl.style.bottom = `${Math.max(8, window.innerHeight - rect.bottom + 24)}px`;
+      cueEl.style.bottom = `${Math.max(8, window.innerHeight - rect.bottom + bottomSafeOffset(rect.height))}px`;
       cueEl.style.top = 'auto';
     }
   }
@@ -586,8 +715,9 @@ export class SubtitleOverlay {
       this.sourceBadgeEl.textContent = cached ? `缓存 ${cue.start.toFixed(1)}s` : '实时';
       this.sourceBadgeEl.className = `source-badge ${cached ? 'cache' : 'live'}`;
     }
-    const same = Boolean(zh && source && zh.trim() === source.trim());
-    const showSource = !same && (layout !== 'zh' || !zh);
+    const status = failed ? 'failed' : pending ? 'pending' : (zh ? 'ok' : 'pending');
+    const showSource = shouldShowSource(layout, status, zh, source);
+    this.cueEl?.classList.toggle('compact', layout === 'compact');
     this.srcEl.textContent = showSource ? source : '';
     this.zhTextEl.textContent = layout === 'source' ? '' : (zh || (pending ? '翻译中…' : ''));
     this.zhEl.classList.toggle('pending', !zh && !failed);

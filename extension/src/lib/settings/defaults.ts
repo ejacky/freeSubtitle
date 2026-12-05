@@ -33,10 +33,10 @@ export const DEFAULT_SETTINGS: Settings = {
   version: 2,
   pipeline: { targetLang: 'zh-CN' },
   output: {
-    layout: 'bilingual',
+    layout: 'compact',
     fontScale: 1,
     position: 'bottom',
-    opacity: 0.56,
+    opacity: 0.5,
     hideNative: true,
   },
   providers: {

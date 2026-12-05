@@ -1,5 +1,5 @@
 export type SessionIntent = 'live' | 'cached';
-export type Layout = 'bilingual' | 'zh' | 'source';
+export type Layout = 'bilingual' | 'zh' | 'source' | 'compact';
 export type SessionState =
   | 'idle'
   | 'starting'
