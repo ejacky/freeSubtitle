@@ -39,12 +39,16 @@ function cleanUrl(value?: string): string {
     return value.split('?')[0] ?? value;
   }
 }
-function redact(value: unknown): string {
-  return JSON.stringify(value, null, 2)
+function redactString(text: string): string {
+  return text
     .replace(/gsk_[A-Za-z0-9_-]+/g, 'gsk_***')
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer ***')
     .replace(/x-opencode-key["']?\s*[:=]\s*["']?[^"',\s]+/gi, 'x-opencode-key: ***')
     .replace(/(https?:\/\/[^"\s?]+)\?[^"\s]+/g, '$1?***');
+}
+
+function redact(value: unknown): string {
+  return redactString(JSON.stringify(value, null, 2));
 }
 function rows(list: Array<[string, unknown, string?]>): string {
   return `<div class="rows">${list.map(([k, v, cls]) =>
@@ -195,7 +199,8 @@ function render(): void {
         ['mediaKey', snap.mediaKey ?? '—'],
       ])
     : '<div class="muted">当前视频没有缓存。</div>';
-  $('lastError').textContent = snap.lastError ? `最近错误：${snap.lastError}` : '';
+  $('lastError').textContent = snap.lastError ? `最近错误：${snap.lastError}` : '最近错误：无';
+  $('lastWarning').textContent = snap.lastWarning ? `最近警告：${snap.lastWarning}` : '';
   const logs = snap.logs.slice(-30).reverse();
   $('logs').innerHTML = logs.map((raw) => {
     const entry = raw as { at?: number; level?: string; event?: string; data?: unknown };
@@ -258,6 +263,23 @@ $('clearCache').addEventListener('click', async () => {
   await refresh();
 });
 $('clearLogs').addEventListener('click', () => { $('logs').innerHTML = ''; });
+$('copyLogs').addEventListener('click', async () => {
+  if (!snap) return;
+  const entries = snap.logs.slice(-150).map((raw) => {
+    const entry = raw as { at?: number; level?: string; event?: string; data?: unknown };
+    return `[${fmtAt(entry.at)}] ${entry.level ?? ''} ${entry.event ?? ''} ${JSON.stringify(entry.data ?? {})}`;
+  });
+  const text = [
+    `freeSubtitle ${snap.extensionVersion}`,
+    `at: ${fmtAt(snap.at)}`,
+    snap.lastError ? `lastError: ${snap.lastError}` : 'lastError: 无',
+    snap.lastWarning ? `lastWarning: ${snap.lastWarning}` : '',
+    '---',
+    ...(entries.length > 0 ? entries : ['无最近日志']),
+  ].join('\n');
+  await navigator.clipboard.writeText(redactString(text));
+  $('sub').textContent = `已复制最近 ${entries.length} 条日志`;
+});
 
 void refresh();
 timer = setInterval(() => { void refresh(); }, 1000);

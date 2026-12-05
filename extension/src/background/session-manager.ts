@@ -20,6 +20,8 @@ import { getTrack, summary } from '../lib/track-store';
 import { TrackWriter } from '../lib/track-writer';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
+import { selectFrame } from '../lib/frame-selection';
+import { isNoopSeek } from '../lib/seek';
 
 interface AsrItem {
   seq: number;
@@ -40,6 +42,8 @@ interface Session {
   service: TranslationService;
   frames: Map<number, VideoInfo>;
   activeFrameId?: number;
+  frameEpoch: number;
+  activationQueue: Promise<void>;
   mediaKey?: string;
   topPageUrl?: string;
   track?: TrackRecord;
@@ -67,6 +71,7 @@ interface Session {
   captureStartVideoTime: number;
   pauseReasons: Set<'user' | 'auto' | 'seek' | 'buffer'>;
   capturePaused: boolean;
+  capturePauseTimer?: ReturnType<typeof setTimeout>;
   autoPaused: boolean;
   userPaused: boolean;
   autoPauseUsed: boolean;
@@ -124,6 +129,8 @@ export class SessionManager {
       settings,
       service: new TranslationService(settings, secrets, sessionId),
       frames: new Map(),
+      frameEpoch: 0,
+      activationQueue: Promise.resolve(),
       mediaKey,
       topPageUrl,
       currentTime: 0,
@@ -221,10 +228,10 @@ export class SessionManager {
       if (intent === 'live') {
         session.fallbackTimer = setTimeout(() => {
           if (this.session !== session || session.activeFrameId !== undefined) return;
-          session.activeFrameId = 0;
           session.detail = '未检测到视频元素，字幕显示在页面底部';
-          void sendToTab(tabId, { type: 'overlay.activate', settings }, 0).catch(() => undefined);
-          if (session.track) void this.sendTrack(session);
+          void this.activateFrame(session, 0, 'fallback').then(() => {
+            if (this.session === session && session.track) void this.sendTrack(session);
+          });
         }, 2500);
 
         session.noAudioTimer = setTimeout(() => {
@@ -253,8 +260,10 @@ export class SessionManager {
     if (!session || session.tabId !== tabId || frameId === 0) return;
     session.frames.delete(frameId);
     if (session.activeFrameId !== frameId) return;
+    const oldFrameId = session.activeFrameId;
     session.activeFrameId = undefined;
     log('warn', 'frame.committed', { tabId, frameId, url });
+    await sendToTab(tabId, { type: 'overlay.deactivate' }, oldFrameId).catch(() => undefined);
     const injected = await injectFrameContent(tabId, frameId);
     if (!injected) {
       this.notice(session, 'error', 'frame.inject_failed', '嵌入播放器已变化，且无法重新注入；请重新开始翻译');
@@ -267,11 +276,18 @@ export class SessionManager {
       settings: session.settings,
       intent: session.intent,
     }, frameId).catch(() => undefined);
-    await sendToTab(session.tabId, {
-      type: 'overlay.activate',
-      settings: session.settings,
-    }, frameId).catch(() => undefined);
+    await this.activateFrame(session, frameId, 'iframe-reload');
     if (session.track?.cues.length) void this.sendTrack(session);
+  }
+
+  frameGone(tabId?: number, frameId?: number): void {
+    const session = this.session;
+    if (!session || tabId === undefined || frameId === undefined || tabId !== session.tabId) return;
+    session.frames.delete(frameId);
+    if (session.activeFrameId === frameId) {
+      session.activeFrameId = undefined;
+      this.chooseFrame(session);
+    }
   }
 
   async flushTrack(tabId?: number): Promise<void> {
@@ -295,6 +311,7 @@ export class SessionManager {
     if (session.fallbackTimer) clearTimeout(session.fallbackTimer);
     if (session.noAudioTimer) clearTimeout(session.noAudioTimer);
     if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
+    if (session.capturePauseTimer) clearTimeout(session.capturePauseTimer);
     session.pauseReasons.clear();
     session.asrQueue.forEach((item) => item.controller.abort());
     session.inFlightAsr?.controller.abort();
@@ -438,24 +455,61 @@ export class SessionManager {
   }
 
   private chooseFrame(session: Session): void {
-    let best: { frameId: number; area: number; playing: number } | null = null;
-    for (const [frameId, video] of session.frames) {
-      const playing = !video.paused && !video.ended ? 1 : 0;
-      if (
-        !best ||
-        playing > best.playing ||
-        (playing === best.playing && video.area > best.area)
-      ) {
-        best = { frameId, area: video.area, playing };
-      }
-    }
-    if (!best) return;
-    if (session.activeFrameId !== best.frameId) {
-      session.activeFrameId = best.frameId;
-      void sendToTab(session.tabId, { type: 'overlay.activate', settings: session.settings }, best.frameId)
-        .catch(() => undefined);
+    const candidates = [...session.frames.entries()].map(([frameId, video]) => ({
+      frameId,
+      playing: !video.paused && !video.ended,
+      area: video.area,
+    }));
+    const next = selectFrame(candidates, session.activeFrameId);
+    if (next === undefined || next === session.activeFrameId) return;
+    void this.activateFrame(session, next, 'choose').then(() => {
       this.setDetail(session, `${session.intent === 'cached' ? '缓存播放' : '音频识别中'} · 已找到视频`);
-    }
+    });
+  }
+
+  private async activateFrame(session: Session, frameId: number, reason: string): Promise<void> {
+    if (this.session !== session || session.activeFrameId === frameId) return;
+    const epoch = ++session.frameEpoch;
+    const run = async () => {
+      if (this.session !== session || session.frameEpoch !== epoch) return;
+      const old = session.activeFrameId;
+      session.activeFrameId = frameId;
+      if (old !== undefined) {
+        await this.sendFrameWithTimeout(session, old, { type: 'overlay.deactivate' }, 'deactivate')
+          .catch(() => undefined);
+        log('info', 'overlay.deactivate', { from: old, to: frameId, reason, epoch });
+      }
+      if (this.session !== session || session.frameEpoch !== epoch) return;
+      try {
+        await this.sendFrameWithTimeout(
+          session,
+          frameId,
+          { type: 'overlay.activate', settings: session.settings },
+          'activate',
+        );
+        log('info', 'overlay.activate', { frameId, reason, epoch });
+      } catch (err) {
+        log('warn', 'overlay.activate_failed', { frameId, reason, error: String(err) });
+        if (session.activeFrameId === frameId) session.activeFrameId = undefined;
+      }
+    };
+    const task = session.activationQueue.then(run, run);
+    session.activationQueue = task.catch(() => undefined);
+    await task;
+  }
+
+  private async sendFrameWithTimeout(
+    session: Session,
+    frameId: number,
+    message: BackgroundToContent,
+    label: string,
+  ): Promise<void> {
+    await Promise.race([
+      sendToTab(session.tabId, message, frameId),
+      new Promise<void>((_, reject) => {
+        setTimeout(() => reject(new Error(`${label} timeout`)), 700);
+      }),
+    ]);
   }
 
   private handleOffscreenEvent(event: OffscreenEvent): void {
@@ -651,12 +705,17 @@ export class SessionManager {
   }
 
   private handleSeek(session: Session, newTime?: number): void {
+    if (newTime !== undefined && isNoopSeek(session.currentTime, newTime)) {
+      log('debug', 'seek.noop', { from: session.currentTime, to: newTime, generation: session.generation });
+      return;
+    }
     if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
     session.autoPauseTimer = undefined;
     session.autoPaused = false;
     session.pauseReasons.delete('auto');
     session.pauseReasons.delete('seek');
-    session.lastSeekFrom = session.currentTime;
+    const from = session.currentTime;
+    session.lastSeekFrom = from;
     session.lastSeekAt = Date.now();
     if (newTime !== undefined) {
       session.lastSeekTo = newTime;
@@ -671,16 +730,37 @@ export class SessionManager {
     this.offscreen.post({ type: 'capture.generation', generation: session.generation });
     void this.send(session, { type: 'subtitles.clear' }).catch(() => undefined);
     void this.sendTrack(session);
-    log('warn', 'seek', { from: session.currentTime, to: newTime, generation: session.generation });
+    log('warn', 'seek', { from, to: newTime, generation: session.generation });
   }
 
   private reconcileCapture(session: Session): void {
     const shouldPause = session.pauseReasons.size > 0;
-    if (shouldPause === session.capturePaused) return;
-    session.capturePaused = shouldPause;
-    this.offscreen.post({ type: shouldPause ? 'capture.pause' : 'capture.resume' });
-    log('info', shouldPause ? 'capture.pause' : 'capture.resume', {
-      reasons: [...session.pauseReasons],
+    if (shouldPause) {
+      if (session.capturePaused || session.capturePauseTimer) return;
+      // A seek often flips paused=true for a few milliseconds. Debounce the
+      // pause so capture is not flushed and restarted on every scrub.
+      session.capturePauseTimer = setTimeout(() => {
+        session.capturePauseTimer = undefined;
+        if (this.session !== session || session.pauseReasons.size === 0) return;
+        if (session.capturePaused) return;
+        session.capturePaused = true;
+        this.offscreen.post({ type: 'capture.pause' });
+        log('info', 'capture.pause', {
+          reasons: [...session.pauseReasons],
+          at: session.currentTime,
+        });
+      }, 180);
+      return;
+    }
+    if (session.capturePauseTimer) {
+      clearTimeout(session.capturePauseTimer);
+      session.capturePauseTimer = undefined;
+    }
+    if (!session.capturePaused) return;
+    session.capturePaused = false;
+    this.offscreen.post({ type: 'capture.resume' });
+    log('info', 'capture.resume', {
+      reasons: [],
       at: session.currentTime,
     });
   }

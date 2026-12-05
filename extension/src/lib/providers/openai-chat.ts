@@ -91,12 +91,20 @@ export class OpenAIChatProvider implements ChatProvider {
     if (contentType.includes('application/json')) {
       const json = (await res.json()) as Record<string, unknown>;
       const choices = Array.isArray(json.choices) ? json.choices : [];
-      const message = (choices[0] as Record<string, unknown> | undefined)?.message as
-        | Record<string, unknown>
-        | undefined;
+      const choice = (choices[0] as Record<string, unknown> | undefined);
+      const message = choice?.message as Record<string, unknown> | undefined;
       const content = typeof message?.content === 'string' ? message.content : '';
-      if (content) yield { content };
-      yield { done: true, usage: parseUsage(json.usage) };
+      const reasoning = typeof message?.reasoning_content === 'string'
+        ? message.reasoning_content.length
+        : 0;
+      const finish = typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined;
+      if (finish === 'content_filter') {
+        throw new ProviderError('policy', '内容审核拒绝', { providerId: this.id });
+      }
+      if (content || reasoning) {
+        yield { content, reasoningChars: reasoning, finishReason: finish };
+      }
+      yield { done: true, usage: parseUsage(json.usage), finishReason: finish };
       return;
     }
 
@@ -121,9 +129,17 @@ export class OpenAIChatProvider implements ChatProvider {
           const delta = this.parseEvent(rawEvent);
           if (delta) {
             if (delta.usage) usage = { ...usage, ...delta.usage };
-            if (delta.content) yield { content: delta.content };
+            if (delta.finishReason || delta.reasoningChars) {
+              yield {
+                content: delta.content,
+                finishReason: delta.finishReason,
+                reasoningChars: delta.reasoningChars,
+              };
+            } else if (delta.content) {
+              yield { content: delta.content };
+            }
             if (delta.done) {
-              yield { done: true, usage };
+              yield { done: true, usage, finishReason: delta.finishReason };
               return;
             }
           }
@@ -134,7 +150,13 @@ export class OpenAIChatProvider implements ChatProvider {
       // Some gateways close the stream without a trailing blank line.
       if (buffer.trim()) {
         const delta = this.parseEvent(buffer);
-        if (delta?.content) yield { content: delta.content };
+        if (delta?.content || delta?.finishReason || delta?.reasoningChars) {
+          yield {
+            content: delta.content,
+            finishReason: delta.finishReason,
+            reasoningChars: delta.reasoningChars,
+          };
+        }
         if (delta?.usage) usage = { ...usage, ...delta.usage };
       }
       yield { done: true, usage };
@@ -190,8 +212,20 @@ export class OpenAIChatProvider implements ChatProvider {
     const choice = choices[0] as Record<string, unknown> | undefined;
     const delta = choice?.delta as Record<string, unknown> | undefined;
     const content = typeof delta?.content === 'string' ? delta.content : undefined;
+    const reasoningChars = typeof delta?.reasoning_content === 'string'
+      ? delta.reasoning_content.length
+      : 0;
     const usage = parseUsage(obj.usage);
     const finish = typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined;
-    return { content, usage, done: finish === 'stop' && !content ? true : undefined };
+    if (finish === 'content_filter') {
+      throw new ProviderError('policy', '内容审核拒绝', { providerId: this.id });
+    }
+    return {
+      content,
+      usage,
+      reasoningChars,
+      finishReason: finish,
+      done: finish === 'stop' && !content ? true : undefined,
+    };
   }
 }

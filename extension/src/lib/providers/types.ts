@@ -116,6 +116,18 @@ export interface ChatDelta {
   content?: string;
   usage?: ChatUsage;
   done?: boolean;
+  finishReason?: string;
+  reasoningChars?: number;
+}
+
+export interface ChatMeta {
+  finishReason?: string;
+  contentChars: number;
+  reasoningChars: number;
+  deltaCount: number;
+  rawLengthBeforeStrip: number;
+  rawLengthAfterStrip: number;
+  hasThinkBlock: boolean;
 }
 
 export interface ChatProvider {
@@ -146,15 +158,30 @@ export interface AsrProvider {
 export async function collectChat(
   provider: ChatProvider,
   req: ChatRequest,
-): Promise<{ text: string; usage?: ChatUsage }> {
+): Promise<{ text: string; usage?: ChatUsage; meta: ChatMeta }> {
   let text = '';
   let usage: ChatUsage | undefined;
+  const meta: ChatMeta = {
+    contentChars: 0,
+    reasoningChars: 0,
+    deltaCount: 0,
+    rawLengthBeforeStrip: 0,
+    rawLengthAfterStrip: 0,
+    hasThinkBlock: false,
+  };
   for await (const delta of provider.chat(req)) {
-    if (delta.content) text += delta.content;
+    if (delta.content) {
+      text += delta.content;
+      meta.contentChars += delta.content.length;
+      meta.deltaCount++;
+    }
     if (delta.usage) usage = { ...usage, ...delta.usage };
+    if (delta.finishReason) meta.finishReason = delta.finishReason;
+    if (delta.reasoningChars) meta.reasoningChars += delta.reasoningChars;
     if (delta.done) break;
   }
-  return { text, usage };
+  meta.rawLengthBeforeStrip = text.length;
+  return { text, usage, meta };
 }
 
 export function isRetryable(err: unknown): boolean {

@@ -5,6 +5,7 @@ import { buildProviders } from '../providers/registry';
 import type {
   AsrProvider,
   ChatMessage,
+  ChatMeta,
   ChatProvider,
   ChatUsage,
 } from '../providers/types';
@@ -38,10 +39,18 @@ export interface TranslationUsage {
   lastLatencyMs: number;
 }
 
+interface RawShape {
+  length: number;
+  lines: number;
+  numbered: boolean;
+  jsonValid: boolean;
+}
+
 class BatchFailure extends Error {
   constructor(
     readonly policy: boolean,
     message: string,
+    readonly rawShape?: RawShape,
   ) {
     super(message);
     this.name = 'BatchFailure';
@@ -138,25 +147,42 @@ export class TranslationService {
 
       try {
         const { messages } = buildSingleMessages(cue.text, context);
-        const startedAt = Date.now();
-        const { text, usage } = await this.callChat(build, messages, 1200);
-        this.addUsage(usage, Date.now() - startedAt);
-        const parsed = parseTranslations(stripThinkBlocks(text));
-        const validation = validateBatch(
-          [cue.text],
-          parsed,
-          this.settings.pipeline.targetLang,
-        );
-        if (isRefusal(text, parsed, 1, cue.text)) {
-          throw new BatchFailure(true, '模型拒绝翻译');
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const startedAt = Date.now();
+          const { text, usage } = await this.callChat(build, messages, 1200);
+          this.addUsage(usage, Date.now() - startedAt);
+          const cleaned = stripThinkBlocks(text);
+          const parsed = parseTranslations(cleaned, { singleLine: true });
+          const validation = validateBatch(
+            [cue.text],
+            parsed,
+            this.settings.pipeline.targetLang,
+          );
+          const rawShape = shapeOf(cleaned, parsed);
+          if (isRefusal(text, parsed, 1, cue.text)) {
+            throw new BatchFailure(true, '模型拒绝翻译', rawShape);
+          }
+          if (!validation.ok || !validation.translations[0]) {
+            if (attempt === 0) {
+              log('warn', 'provider.validation_retry', {
+                id: build.config.id,
+                message: validation.reasons.join('；') || '译文校验失败',
+                rawShape,
+              });
+              continue;
+            }
+            throw new BatchFailure(
+              false,
+              validation.reasons.join('；') || '译文校验失败',
+              rawShape,
+            );
+          }
+          const zh = validation.translations[0]!;
+          await this.store(cue.text, context, zh, build.config.id);
+          this.health.recordSuccess(build.config.id);
+          return { zh, provider: build.config.id, status: 'ok' };
         }
-        if (!validation.ok || !validation.translations[0]) {
-          throw new BatchFailure(false, validation.reasons.join('；') || '译文校验失败');
-        }
-        const zh = validation.translations[0]!;
-        await this.store(cue.text, context, zh, build.config.id);
-        this.health.recordSuccess(build.config.id);
-        return { zh, provider: build.config.id, status: 'ok' };
+        throw new BatchFailure(false, '译文校验失败');
       } catch (err) {
         this.noteFailure(build.config, err, [cue]);
         if (err instanceof PE && err.kind === 'aborted') return null;
@@ -176,6 +202,7 @@ export class TranslationService {
       id: config.id,
       kind: err instanceof PE ? err.kind : err instanceof BatchFailure ? 'batch' : 'unknown',
       message: String(err instanceof Error ? err.message : err).slice(0, 240),
+      rawShape: err instanceof BatchFailure ? err.rawShape : undefined,
     });
     if (err instanceof PE) {
       this.health.recordFailure(config.id, err.kind, err.message, err.retryAfterMs);
@@ -199,7 +226,7 @@ export class TranslationService {
     build: ProviderBuild<ChatProvider>,
     messages: ChatMessage[],
     maxTokens: number,
-  ): Promise<{ text: string; usage?: ChatUsage }> {
+  ): Promise<{ text: string; usage?: ChatUsage; meta: ChatMeta }> {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
@@ -216,8 +243,32 @@ export class TranslationService {
           sessionId: this.sessionId,
           signal: controller.signal,
         });
+        const cleaned = stripThinkBlocks(result.text);
+        const meta: ChatMeta = {
+          ...result.meta,
+          rawLengthBeforeStrip: result.text.length,
+          rawLengthAfterStrip: cleaned.trim().length,
+          hasThinkBlock: /<think(?:ing)?>/i.test(result.text),
+        };
+        if (!cleaned.trim()) {
+          log('warn', 'provider.empty_response', {
+            id: build.config.id,
+            attempt,
+            finishReason: meta.finishReason,
+            contentChars: meta.contentChars,
+            reasoningChars: meta.reasoningChars,
+            deltaCount: meta.deltaCount,
+            rawLengthBeforeStrip: meta.rawLengthBeforeStrip,
+            rawLengthAfterStrip: meta.rawLengthAfterStrip,
+            hasThinkBlock: meta.hasThinkBlock,
+          });
+          throw new PE('transient', '模型返回空内容', {
+            providerId: build.config.id,
+            detail: JSON.stringify(meta),
+          });
+        }
         this.health.recordSuccess(build.config.id);
-        return result;
+        return { text: result.text, usage: result.usage, meta };
       } catch (err) {
         lastError = err;
         if (err instanceof PE && (err.kind === 'aborted' || !isRetryable(err))) throw err;
@@ -359,4 +410,13 @@ export class TranslationService {
   static isRefusalText(text: string): boolean {
     return looksLikeRefusalText(text);
   }
+}
+
+function shapeOf(cleaned: string, parsed: { jsonValid: boolean }): RawShape {
+  return {
+    length: cleaned.length,
+    lines: cleaned ? cleaned.split('\n').length : 0,
+    numbered: /^\s*\d+\s*[.、):：-]/m.test(cleaned),
+    jsonValid: parsed.jsonValid,
+  };
 }

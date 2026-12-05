@@ -26,6 +26,7 @@ if (!window.__freeSubtitleContent) {
 }
 
 function init(): void {
+  document.querySelectorAll('#free-subtitle-overlay-host').forEach((el) => el.remove());
   let settings: Settings | null = null;
   let sessionStarted = false;
   let intent: 'live' | 'cached' = 'live';
@@ -224,6 +225,8 @@ function init(): void {
   });
 
   window.addEventListener('pagehide', () => {
-    if (sessionStarted) send({ type: 'track.flush' });
+    if (!sessionStarted) return;
+    send({ type: 'track.flush' });
+    send({ type: 'content.frameGone' });
   });
 }

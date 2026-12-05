@@ -47,11 +47,13 @@ describe('OpenAIChatProvider', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const provider = new OpenAIChatProvider(config, 'key');
-    const { text } = await collectChat(provider, {
+    const { text, meta } = await collectChat(provider, {
       messages: [{ role: 'user', content: 'x' }],
       sessionId: 'session-1',
     });
     expect(text).toBe('火车九点出发。');
+    expect(meta.reasoningChars).toBeGreaterThan(0);
+    expect(meta.contentChars).toBe(text.length);
 
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect((init.headers as Record<string, string>)['x-opencode-session']).toBe('session-1');
@@ -68,6 +70,30 @@ describe('OpenAIChatProvider', () => {
         }),
       ),
     );
+    const provider = new OpenAIChatProvider(config, 'key');
+    await expect(
+      collectChat(provider, { messages: [{ role: 'user', content: 'x' }] }),
+    ).rejects.toMatchObject({ kind: 'policy' });
+  });
+
+  it('reports finish_reason and no content for reasoning-only responses', async () => {
+    const body = [
+      'data: {"choices":[{"delta":{"reasoning_content":"thinking only"},"finish_reason":"stop"}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+    vi.stubGlobal('fetch', vi.fn(async () => sse(body)));
+    const provider = new OpenAIChatProvider(config, 'key');
+    const { text, meta } = await collectChat(provider, { messages: [{ role: 'user', content: 'x' }] });
+    expect(text).toBe('');
+    expect(meta.reasoningChars).toBeGreaterThan(0);
+    expect(meta.finishReason).toBe('stop');
+  });
+
+  it('maps finish_reason content_filter to policy', async () => {
+    const body = 'data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}\n\n';
+    vi.stubGlobal('fetch', vi.fn(async () => sse(body)));
     const provider = new OpenAIChatProvider(config, 'key');
     await expect(
       collectChat(provider, { messages: [{ role: 'user', content: 'x' }] }),

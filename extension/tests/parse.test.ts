@@ -28,6 +28,12 @@ describe('parseTranslations', () => {
     expect(parsed.byIndex.get(2)).toBe('世界');
   });
 
+  it('accepts a long plain single-line translation in singleLine mode', () => {
+    const text = '你好'.repeat(350);
+    expect(parseTranslations(text).byIndex.size).toBe(0);
+    expect(parseTranslations(text, { singleLine: true }).byIndex.get(1)).toBe(text);
+  });
+
   it('returns empty map for empty output', () => {
     const parsed = parseTranslations('');
     expect(parsed.byIndex.size).toBe(0);

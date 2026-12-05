@@ -175,6 +175,7 @@ async function handleMessage(
       offscreen.requestDebug();
       const logs = getLogs();
       const lastError = [...logs].reverse().find((entry) => entry.level === 'error');
+      const lastWarning = [...logs].reverse().find((entry) => entry.level === 'warn' && entry.event !== 'seek');
       const session = sessions.debugSnapshot();
       if (session && offscreen.lastDebug?.processorMode) {
         session.captureMode = offscreen.lastDebug.processorMode;
@@ -191,6 +192,7 @@ async function handleMessage(
         secrets: await secretsPresence(),
         logs: [...logs],
         lastError: lastError ? `${lastError.event}: ${JSON.stringify(lastError.data ?? {})}` : undefined,
+        lastWarning: lastWarning ? `${lastWarning.event}: ${JSON.stringify(lastWarning.data ?? {})}` : undefined,
       };
       return snapshot;
     }
@@ -199,6 +201,10 @@ async function handleMessage(
 
     case 'track.flush':
       await sessions.flushTrack(sender.tab?.id);
+      return { ok: true };
+
+    case 'content.frameGone':
+      sessions.frameGone(sender.tab?.id, sender.frameId ?? 0);
       return { ok: true };
 
     case 'content.ready':

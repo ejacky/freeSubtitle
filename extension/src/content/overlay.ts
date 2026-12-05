@@ -164,6 +164,7 @@ const CSS = `
 
 export class SubtitleOverlay {
   private host: HTMLDivElement | null = null;
+  private readonly owner = crypto.randomUUID();
   private shadow: ShadowRoot | null = null;
   private wrap: HTMLDivElement | null = null;
   private cueEl: HTMLDivElement | null = null;
@@ -465,6 +466,7 @@ export class SubtitleOverlay {
     if (this.host) return;
     const host = document.createElement('div');
     host.id = HOST_ID;
+    host.dataset.fsOwner = this.owner;
     host.style.all = 'initial';
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');

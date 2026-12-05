@@ -39,6 +39,7 @@ export type ContentToBackground =
   | { type: 'content.seek'; generation: number; currentTime: number }
   | { type: 'content.notice'; notice: Notice }
   | { type: 'track.flush' }
+  | { type: 'content.frameGone' }
 
 /** Popup / options -> service worker. */
 export type UiToBackground =
@@ -192,6 +193,7 @@ export interface DebugSnapshot {
   secrets: Record<string, boolean>;
   logs: unknown[];
   lastError?: string;
+  lastWarning?: string;
 }
 
 export function sendRuntime<T = unknown>(message: RuntimeMessage): Promise<T> {

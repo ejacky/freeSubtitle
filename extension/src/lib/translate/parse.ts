@@ -45,7 +45,7 @@ function fromObject(value: Record<string, unknown>): Map<number, string> {
 }
 
 /** Tolerant parser: JSON array, {"translations":[...]}, object map, or numbered lines. */
-export function parseTranslations(raw: string): ParsedTranslations {
+export function parseTranslations(raw: string, opts?: { singleLine?: boolean }): ParsedTranslations {
   const cleaned = stripCodeFence(raw);
   try {
     const parsed: unknown = JSON.parse(cleaned);
@@ -73,7 +73,7 @@ export function parseTranslations(raw: string): ParsedTranslations {
   // a translation rather than a refusal (refusal detection happens separately).
   if (byIndex.size === 0) {
     const text = cleanValue(cleaned);
-    if (text && text.length <= 500) byIndex.set(1, text);
+    if (text && text.length <= (opts?.singleLine ? 1200 : 500)) byIndex.set(1, text);
   }
 
   return { byIndex, jsonValid: false, raw };

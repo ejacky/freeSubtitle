@@ -56,6 +56,7 @@ button:focus-visible { outline: 2px solid #93b4f8; outline-offset: 1px; }
 .problem.good { color: var(--green); background: var(--green-bg); border-color: #c4e8d2; }
 .problem.warn { color: var(--amber); background: var(--amber-bg); border-color: #f2d6a7; }
 .problem.bad { color: var(--red); background: var(--red-bg); border-color: #f0c4c4; }
+.warn-line { color: var(--amber); font-size: 12px; min-height: 18px; margin-bottom: 8px; word-break: break-word; }
 .error-line { color: var(--red); font-size: 12px; min-height: 18px; margin-bottom: 8px; word-break: break-word; }
 .log-list { max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .log-item { display: grid; grid-template-columns: 80px 60px 1fr; gap: 8px; padding: 6px 8px; border-bottom: 1px solid #edf1f7; font: 11.5px/1.5 ui-monospace, monospace; }

@@ -50,6 +50,7 @@ serve.mjs             静态服务 + Groq/OpenCode relay
 iframe-same.html    同源 iframe
 iframe-cross.html   跨域 iframe（127.0.0.1 vs localhost）
 iframe-player.html  内嵌 video 占位页
+iframe-two.html     两个 iframe，验证 active overlay 切换
 ```
 
 用于验证扩展的 iframe 权限/注入/选中逻辑；没有真实媒体源。
