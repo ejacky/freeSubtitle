@@ -1,9 +1,7 @@
 import type { Settings } from '../settings/schema';
 import type {
-  CaptionInfo,
   Cue,
   LiveLine,
-  Mode,
   Notice,
   ProviderRuntimeStatus,
   SessionStats,
@@ -16,22 +14,10 @@ import type { TrackCue, TrackSummary } from '../../types';
 
 export type { SettingsView } from '../../types';
 
-export interface YtCaptionTrack {
-  baseUrl: string;
-  languageCode: string;
-  kind?: string;
-  name?: string;
-}
-
 export interface ProviderTestResult {
   ok: boolean;
   latencyMs?: number;
   message: string;
-}
-
-export interface LocalTestResult {
-  ollama?: { ok: boolean; message: string };
-  whisper?: { ok: boolean; message: string };
 }
 
 export interface StartResult {
@@ -41,10 +27,8 @@ export interface StartResult {
 
 /** Content script -> service worker. */
 export type ContentToBackground =
-  | { type: 'content.ready'; video: VideoInfo; captions: CaptionInfo }
+  | { type: 'content.ready'; video: VideoInfo }
   | { type: 'content.video'; video: VideoInfo }
-  | { type: 'content.captionSource'; captions: CaptionInfo }
-  | { type: 'content.cues'; cues: Cue[]; source: CaptionInfo['source'] }
   | {
       type: 'content.time';
       currentTime: number;
@@ -54,7 +38,6 @@ export type ContentToBackground =
     }
   | { type: 'content.seek'; generation: number }
   | { type: 'content.notice'; notice: Notice }
-  | { type: 'yt.tracks.request' };
 
 /** Popup / options -> service worker. */
 export type UiToBackground =
@@ -62,7 +45,6 @@ export type UiToBackground =
       type: 'session.start';
       tabId: number;
       streamId: string;
-      mode: Mode;
       intent: 'live' | 'cached';
       mediaKey?: string;
     }
@@ -73,7 +55,6 @@ export type UiToBackground =
   | { type: 'settings.update'; settings: Settings; secrets?: Record<string, string> }
   | { type: 'settings.reset' }
   | { type: 'provider.test'; providerId: string; direction: 'translation' | 'asr' }
-  | { type: 'local.test' }
   | { type: 'cache.clear' }
   | { type: 'track.lookup'; tabId: number }
   | { type: 'track.clear'; mediaKey?: string }
@@ -89,13 +70,11 @@ export type BackgroundToContent =
       type: 'session.started';
       sessionId: string;
       settings: Settings;
-      mode: Mode;
       intent: 'live' | 'cached';
     }
   | { type: 'session.stopped' }
   | { type: 'overlay.activate'; settings: Settings }
   | { type: 'overlay.deactivate' }
-  | { type: 'subtitles.upsert'; cues: TranslatedCue[] }
   | { type: 'subtitles.live'; lines: LiveLine[] }
   | { type: 'subtitles.clear' }
   | { type: 'subtitles.track'; cues: TrackCue[] }

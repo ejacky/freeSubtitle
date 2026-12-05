@@ -1,15 +1,6 @@
-import type {
-  CaptionInfo,
-  Cue,
-  LiveLine,
-  Mode,
-  TranslatedCue,
-  VideoInfo,
-} from '../types';
+import type { LiveLine, VideoInfo } from '../types';
 import type { BackgroundToContent, ContentToBackground } from '../lib/messaging/protocol';
 import type { Settings } from '../lib/settings/schema';
-import { log } from '../lib/log';
-import { CaptionController } from './caption-sources/controller';
 import { SubtitleOverlay } from './overlay';
 import { VideoRegistry } from './video-registry';
 
@@ -36,14 +27,10 @@ if (!window.__freeSubtitleContent) {
 
 function init(): void {
   let settings: Settings | null = null;
-  let mode: Mode = 'auto';
   let sessionStarted = false;
   let frameActive = false;
   let generation = 0;
-  let captionInfo: CaptionInfo = { source: 'none', ready: false };
   let overlay: SubtitleOverlay | null = null;
-  let controller: CaptionController | null = null;
-  const cueBuffer: Cue[] = [];
   let cachedTrack: import('../types').TrackCue[] | null = null;
 
   const registry = new VideoRegistry({
@@ -54,11 +41,10 @@ function init(): void {
         overlay?.clear();
         if (video) overlay?.attach(video);
         else overlay?.activateFallback();
-        if (mode !== 'audio') void restartController(video);
-        if (video) send({ type: 'content.ready', video: info, captions: captionInfo });
+        if (video) send({ type: 'content.ready', video: info });
         else send({ type: 'content.video', video: ZERO });
       } else if (video) {
-        send({ type: 'content.ready', video: info, captions: captionInfo });
+        send({ type: 'content.ready', video: info });
       }
     },
     onTime: (info) => {
@@ -86,14 +72,12 @@ function init(): void {
     },
     onSourceChange: (info) => {
       if (!sessionStarted || !frameActive) return;
-      // Same <video> element, new media: X modal next video, YouTube ads, SPA.
       generation++;
-      cueBuffer.length = 0;
+      cachedTrack = null;
       overlay?.clear();
       const video = registry.video;
       if (video) overlay?.attach(video);
-      void restartController(video);
-      send({ type: 'content.ready', video: info, captions: captionInfo });
+      send({ type: 'content.ready', video: info });
     },
   });
 
@@ -106,11 +90,7 @@ function init(): void {
   function announce(): void {
     if (!sessionStarted) return;
     const video = registry.video;
-    send({
-      type: 'content.ready',
-      video: video ? registry.info(video) : ZERO,
-      captions: captionInfo,
-    });
+    send({ type: 'content.ready', video: video ? registry.info(video) : ZERO });
   }
 
   function sendTime(): void {
@@ -130,42 +110,9 @@ function init(): void {
     if (!settings) return;
     if (!overlay) overlay = new SubtitleOverlay(settings);
     else overlay.setSettings(settings);
-    if (cueBuffer.length > 0) overlay.addCues(cueBuffer.slice(-5000));
+    if (cachedTrack) overlay.loadTrack(cachedTrack);
     const video = registry.video;
     if (video) overlay.attach(video);
-  }
-
-  async function restartController(video: HTMLVideoElement | null): Promise<void> {
-    if (!settings) return;
-    if (controller) {
-      await controller.stop();
-      controller = null;
-    }
-    captionInfo = { source: 'none', ready: false };
-    send({ type: 'content.captionSource', captions: captionInfo });
-    if (!video || !frameActive || mode === 'audio') return;
-
-    controller = new CaptionController(
-      {
-        cues: (cues, source) => {
-          if (mode === 'audio') return;
-          cueBuffer.push(...cues);
-          if (cueBuffer.length > 6000) cueBuffer.splice(0, cueBuffer.length - 6000);
-          overlay?.addCues(cues);
-          send({ type: 'content.cues', cues, source });
-        },
-        info: (info) => {
-          captionInfo = info;
-          send({ type: 'content.captionSource', captions: info });
-        },
-        notice: (message) => {
-          overlay?.showNotice(message);
-          log('info', 'caption.notice', { message });
-        },
-      },
-      settings,
-    );
-    await controller.start(video);
   }
 
   function activateFrame(nextSettings: Settings): void {
@@ -174,23 +121,16 @@ function init(): void {
     ensureOverlay();
     if (cachedTrack) overlay?.loadTrack(cachedTrack);
     const video = registry.video;
-    if (video) {
-      overlay?.attach(video);
-      if (mode !== 'audio') void restartController(video);
-    } else {
-      overlay?.activateFallback();
-    }
+    if (video) overlay?.attach(video);
+    else overlay?.activateFallback();
     announce();
     sendTime();
   }
 
   function deactivateFrame(): void {
     frameActive = false;
-    void controller?.stop();
-    controller = null;
     overlay?.destroy();
     overlay = null;
-    captionInfo = { source: 'none', ready: false };
   }
 
   chrome.runtime.onMessage.addListener((message: BackgroundToContent) => {
@@ -200,22 +140,17 @@ function init(): void {
       case 'session.started':
         sessionStarted = true;
         settings = message.settings;
-        mode = message.mode;
         generation = 0;
         frameActive = false;
         overlay?.destroy();
         overlay = null;
-        cueBuffer.length = 0;
-        captionInfo = { source: 'none', ready: false };
         cachedTrack = null;
         registry.rescan();
         {
           const video = registry.video;
           if (video) {
             try {
-              if (message.intent === 'live' && video.muted) {
-                video.muted = false;
-              }
+              if (message.intent === 'live' && video.muted) video.muted = false;
               void video.play().catch(() => {
                 overlay?.showNotice('请手动点击视频播放，再重试开始翻译', 6000);
               });
@@ -229,17 +164,12 @@ function init(): void {
       case 'session.stopped':
         sessionStarted = false;
         deactivateFrame();
-        // Keep the registry's lightweight observer alive so a second start on
-        // the same page does not require re-injection.
         break;
       case 'overlay.activate':
         activateFrame(message.settings);
         break;
       case 'overlay.deactivate':
         deactivateFrame();
-        break;
-      case 'subtitles.upsert':
-        overlay?.upsert(message.cues as TranslatedCue[]);
         break;
       case 'subtitles.live':
         overlay?.setLive(message.lines as LiveLine[]);
@@ -267,43 +197,13 @@ function init(): void {
       case 'notice':
         overlay?.showNotice(message.notice.message);
         break;
-      case 'settings.updated': {
-        const previous = settings;
+      case 'settings.updated':
         settings = message.settings;
-        mode = message.settings.pipeline.mode;
         overlay?.setSettings(message.settings);
-        const modeChanged = previous?.pipeline.mode !== settings.pipeline.mode;
-        if (modeChanged && mode === 'audio') {
-          void controller?.stop();
-          controller = null;
-          overlay?.clear();
-          captionInfo = { source: 'none', ready: false };
-        } else if (
-          frameActive &&
-          (modeChanged ||
-            (previous &&
-              (previous.output.hideNative !== settings.output.hideNative ||
-                previous.pipeline.sourceLang !== settings.pipeline.sourceLang)))
-        ) {
-          void restartController(registry.video);
-        }
         break;
-      }
       default:
         break;
     }
-  });
-
-  // YouTube SPA navigation keeps the same content script and video element.
-  window.addEventListener('yt-navigate-finish', () => {
-    if (!sessionStarted) return;
-    setTimeout(() => {
-      generation++;
-      overlay?.clear();
-      registry.rescan();
-      announce();
-      if (frameActive) void restartController(registry.video);
-    }, 600);
   });
 
   document.addEventListener('fullscreenchange', () => {
@@ -311,10 +211,7 @@ function init(): void {
     setTimeout(() => {
       registry.rescan();
       announce();
-      if (frameActive) {
-        overlay?.setVideo(registry.video);
-        void restartController(registry.video);
-      }
+      if (frameActive) overlay?.setVideo(registry.video);
     }, 100);
   });
 

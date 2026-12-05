@@ -16,7 +16,7 @@ import { log } from '../log';
 import { getCached, makeCacheKey, putCached } from './cache';
 import { ProviderHealthStore } from './health';
 import { parseTranslations } from './parse';
-import { buildMessages, buildSingleMessages, PROMPT_VERSION } from './prompt';
+import { buildSingleMessages, PROMPT_VERSION } from './prompt';
 import { isRefusal, looksLikeRefusalText } from './refusal';
 import { validateBatch } from './validate';
 
@@ -48,10 +48,6 @@ class BatchFailure extends Error {
   }
 }
 
-export interface TranslationServiceOptions {
-  onLocalFallback?: () => void;
-}
-
 /**
  * Per-video translation/ASR service. It owns the provider chain, circuit
  * breakers, cache, and the "switch to local after repeated refusals" policy.
@@ -61,8 +57,6 @@ export class TranslationService {
   private health = new ProviderHealthStore();
   private sessionAbort = new AbortController();
   private policyFailures = 0;
-  private autoLocalFirst = false;
-  private localFallbackNotified = false;
   private blocked = new Set<string>(); // `${cueId}|${providerId}`
   private usage: TranslationUsage = { inputTokens: 0, outputTokens: 0, lastLatencyMs: 0 };
 
@@ -70,7 +64,6 @@ export class TranslationService {
     private settings: Settings,
     private secrets: Secrets,
     private readonly sessionId: string,
-    private readonly options: TranslationServiceOptions = {},
   ) {
     this.built = buildProviders(settings, secrets);
   }
@@ -91,12 +84,6 @@ export class TranslationService {
 
   getPolicyFailures(): number {
     return this.policyFailures;
-  }
-
-  consumeLocalFallbackNotice(): boolean {
-    if (!this.localFallbackNotified) return false;
-    this.localFallbackNotified = false;
-    return true;
   }
 
   getProviderStatuses(): Array<{
@@ -130,49 +117,6 @@ export class TranslationService {
   /* Translation                                                        */
   /* ------------------------------------------------------------------ */
 
-  async translateCues(
-    cues: Cue[],
-    context: string[],
-  ): Promise<Map<string, TranslatedResult>> {
-    const result = new Map<string, TranslatedResult>();
-    if (cues.length === 0) return result;
-
-    const missing: Cue[] = [];
-    for (const cue of cues) {
-      const cached = await this.cached(cue.text, context);
-      if (cached) {
-        result.set(cue.id, { zh: cached.zh, provider: cached.provider, status: 'ok' });
-      } else {
-        missing.push(cue);
-      }
-    }
-    if (missing.length === 0) return result;
-
-    const batch = await this.tryBatch(missing, context);
-    if (batch) {
-      for (const cue of missing) {
-        const hit = batch.get(cue.id);
-        if (hit) result.set(cue.id, hit);
-      }
-    }
-
-    const stillMissing = missing.filter((cue) => !result.has(cue.id));
-    if (stillMissing.length > 0) {
-      for (const cue of stillMissing) {
-        const single = await this.translateOne(cue, context);
-        result.set(
-          cue.id,
-          single ?? {
-            zh: '',
-            status: 'failed',
-          },
-        );
-      }
-    }
-
-    return result;
-  }
-
   async translateText(text: string, context: string[]): Promise<TranslatedResult> {
     const cached = await this.cached(text, context);
     if (cached) return { zh: cached.zh, provider: cached.provider, status: 'ok' };
@@ -182,66 +126,6 @@ export class TranslationService {
     const id = `live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const one = await this.translateOne({ id, start: 0, end: 0, text }, context);
     return one ?? { zh: '', status: 'failed' };
-  }
-
-  private async tryBatch(
-    cues: Cue[],
-    context: string[],
-  ): Promise<Map<string, TranslatedResult> | null> {
-    const chain = this.orderedChat();
-    if (chain.length === 0) return null;
-
-    for (const build of chain) {
-      try {
-        const map = await this.attemptBatch(build, cues, context);
-        if (map) return map;
-      } catch (err) {
-        this.noteFailure(build.config, err, cues);
-        if (err instanceof PE && err.kind === 'aborted') return null;
-      }
-    }
-    return null;
-  }
-
-  private async attemptBatch(
-    build: ProviderBuild<ChatProvider>,
-    cues: Cue[],
-    context: string[],
-  ): Promise<Map<string, TranslatedResult>> {
-    const { messages } = buildMessages({
-      lines: cues.map((cue) => ({ id: cue.id, text: cue.text })),
-      context,
-      glossary: this.settings.pipeline.glossary,
-    });
-    const startedAt = Date.now();
-    const { text, usage } = await this.callChat(
-      build,
-      messages,
-      Math.min(6000, 512 + cues.length * 200),
-    );
-    this.addUsage(usage, Date.now() - startedAt);
-
-    const parsed = parseTranslations(stripThinkBlocks(text));
-    const sources = cues.map((cue) => cue.text);
-    const validation = validateBatch(sources, parsed, this.settings.pipeline.targetLang);
-    const refused = isRefusal(text, parsed, cues.length, sources.join('\n'));
-
-    if (refused) {
-      throw new BatchFailure(true, '模型拒绝翻译');
-    }
-    if (!validation.ok) {
-      throw new BatchFailure(false, validation.reasons.join('；') || '译文校验失败');
-    }
-
-    const map = new Map<string, TranslatedResult>();
-    for (let i = 0; i < cues.length; i++) {
-      const cue = cues[i]!;
-      const zh = validation.translations[i]!;
-      map.set(cue.id, { zh, provider: build.config.id, status: 'ok' });
-      await this.store(cue.text, context, zh, build.config.id);
-    }
-    this.health.recordSuccess(build.config.id);
-    return map;
   }
 
   private async translateOne(cue: Cue, context: string[]): Promise<TranslatedResult | null> {
@@ -282,17 +166,9 @@ export class TranslationService {
   }
 
   private orderedChat(): ProviderBuild<ChatProvider>[] {
-    const available = this.built.translation.filter(
+    return this.built.translation.filter(
       (b) => !b.skippedReason && this.health.isAvailable(b.config.id),
     );
-    if (!this.localFirst()) return available;
-    return [...available].sort(
-      (a, b) => Number(isLocal(b.config)) - Number(isLocal(a.config)),
-    );
-  }
-
-  private localFirst(): boolean {
-    return this.autoLocalFirst || this.settings.contentPolicy.localFirst;
   }
 
   private noteFailure(config: ProviderConfig, err: unknown, cues: Cue[]): void {
@@ -311,18 +187,6 @@ export class TranslationService {
         this.health.recordFailure(config.id, 'policy', err.message);
         this.policyFailures++;
         for (const cue of cues) this.blocked.add(`${cue.id}|${config.id}`);
-        const threshold = Math.max(1, this.settings.contentPolicy.switchToLocalAfter);
-        if (
-          !this.autoLocalFirst &&
-          this.policyFailures >= threshold &&
-          this.built.translation.some((b) => isLocal(b.config) && !b.skippedReason)
-        ) {
-          this.autoLocalFirst = true;
-          if (!this.localFallbackNotified) {
-            this.localFallbackNotified = true;
-            this.options.onLocalFallback?.();
-          }
-        }
       } else {
         this.health.recordFailure(config.id, 'invalid', err.message);
       }
@@ -382,7 +246,6 @@ export class TranslationService {
   ): Promise<AsrTranscription | null> {
     const chain = this.built.asr.filter((b) => !b.skippedReason && this.health.isAvailable(b.config.id));
     for (const build of chain) {
-      if (!this.settings.privacy.sendAudioToCloud && isCloudAsr(build.config)) continue;
       try {
         const startedAt = Date.now();
         const result = await this.callAsr(build, wav, opts);
@@ -455,7 +318,6 @@ export class TranslationService {
       targetLang: this.settings.pipeline.targetLang,
       source: text,
       context,
-      glossary: this.settings.pipeline.glossary,
     });
     return getCached(key, this.settings.cache.ttlDays);
   }
@@ -472,7 +334,6 @@ export class TranslationService {
       targetLang: this.settings.pipeline.targetLang,
       source: text,
       context,
-      glossary: this.settings.pipeline.glossary,
     });
     await putCached(key, zh, provider, this.settings.cache.maxEntries);
   }
@@ -487,12 +348,4 @@ export class TranslationService {
   static isRefusalText(text: string): boolean {
     return looksLikeRefusalText(text);
   }
-}
-
-function isLocal(config: ProviderConfig): boolean {
-  return config.kind === 'ollama-native' || config.kind === 'mock';
-}
-
-function isCloudAsr(config: ProviderConfig): boolean {
-  return config.kind === 'openai-asr';
 }

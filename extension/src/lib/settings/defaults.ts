@@ -30,15 +30,8 @@ export const DEFAULT_ASR_PROVIDERS: ProviderConfig[] = [
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
-  version: 1,
-  pipeline: {
-    mode: 'audio',
-    targetLang: 'zh-CN',
-    sourceLang: 'ja',
-    prefetchAheadSec: 120,
-    maxConcurrent: 2,
-    glossary: '',
-  },
+  version: 2,
+  pipeline: { targetLang: 'zh-CN' },
   output: {
     layout: 'bilingual',
     fontScale: 1,
@@ -50,25 +43,9 @@ export const DEFAULT_SETTINGS: Settings = {
     translation: DEFAULT_TRANSLATION_PROVIDERS,
     asr: DEFAULT_ASR_PROVIDERS,
     timeoutMs: 30000,
-    maxTokensPerHour: 50000,
-  },
-  contentPolicy: {
-    mode: 'faithful',
-    localFirst: false,
-    switchToLocalAfter: 3,
-    showOriginalOnFail: true,
-  },
-  local: {
-    ollamaBaseUrl: 'http://127.0.0.1:11434',
-    ollamaModel: 'qwen2.5:3b-instruct',
-    whisperBaseUrl: 'http://127.0.0.1:8787',
-    whisperModel: 'base',
-    threads: 4,
   },
   privacy: {
     consentAccepted: false,
-    sendAudioToCloud: true,
-    debugText: false,
   },
   cache: {
     enabled: true,
@@ -76,7 +53,6 @@ export const DEFAULT_SETTINGS: Settings = {
     maxEntries: 20000,
   },
   ui: {
-    showStatus: true,
     autoPause: true,
   },
 };
@@ -85,16 +61,17 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-/** Deep-merge a stored object over defaults, preserving array order from storage. */
+/** This build ignores 0.1.x settings; a hard reset is intentional. */
 export function mergeSettings(stored: unknown): Settings {
   const base = clone(DEFAULT_SETTINGS);
   if (!stored || typeof stored !== 'object') return base;
   const s = stored as Partial<Settings>;
+  if (s.version !== 2) return base;
 
   const merged: Settings = {
     ...base,
     ...s,
-    pipeline: { ...base.pipeline, ...(s.pipeline ?? {}) },
+    pipeline: { targetLang: 'zh-CN' },
     output: { ...base.output, ...(s.output ?? {}) },
     providers: {
       translation:
@@ -106,37 +83,13 @@ export function mergeSettings(stored: unknown): Settings {
           ? s.providers.asr
           : base.providers.asr,
       timeoutMs: s.providers?.timeoutMs ?? base.providers.timeoutMs,
-      maxTokensPerHour: s.providers?.maxTokensPerHour ?? base.providers.maxTokensPerHour,
     },
-    contentPolicy: { ...base.contentPolicy, ...(s.contentPolicy ?? {}) },
-    local: { ...base.local, ...(s.local ?? {}) },
-    privacy: { ...base.privacy, ...(s.privacy ?? {}) },
+    privacy: { consentAccepted: Boolean(s.privacy?.consentAccepted) },
     cache: { ...base.cache, ...(s.cache ?? {}) },
     ui: { ...base.ui, ...(s.ui ?? {}) },
-    version: 1,
+    version: 2,
   };
 
-  // Keep local endpoints in sync with the dedicated local settings block.
-  merged.providers.translation = merged.providers.translation.map((p) =>
-    p.kind === 'ollama-native'
-      ? {
-          ...p,
-          baseUrl: merged.local.ollamaBaseUrl,
-          model: merged.local.ollamaModel,
-        }
-      : p,
-  );
-  merged.providers.asr = merged.providers.asr.map((p) =>
-    p.kind === 'local-whisper'
-      ? {
-          ...p,
-          baseUrl: `${merged.local.whisperBaseUrl.replace(/\/+$/, '')}/v1`,
-          model: merged.local.whisperModel,
-        }
-      : p,
-  );
-
-  // This build only supports one Japanese ASR and one OpenCode Go provider.
   merged.providers.translation = merged.providers.translation.filter(
     (p) => p.id === 'opencode-deepseek',
   );
@@ -147,9 +100,5 @@ export function mergeSettings(stored: unknown): Settings {
   if (merged.providers.asr.length === 0) {
     merged.providers.asr = clone(DEFAULT_ASR_PROVIDERS);
   }
-  merged.pipeline.mode = 'audio';
-  merged.pipeline.sourceLang = 'ja';
-  merged.pipeline.targetLang = 'zh-CN';
-
   return merged;
 }

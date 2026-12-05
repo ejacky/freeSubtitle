@@ -30,30 +30,6 @@ function oneLine(text: string, max = 1200): string {
   return truncate(text.replace(/\s+/g, ' ').trim(), max);
 }
 
-export function buildMessages(input: PromptInput): { messages: ChatMessage[]; idMap: string[] } {
-  const context = (input.context ?? [])
-    .filter((line) => line.trim())
-    .slice(-2)
-    .map((line) => `- ${oneLine(line, 300)}`)
-    .join('\n');
-  const glossary = truncate(input.glossary?.trim() ?? '', 1000);
-  const lines = input.lines.map((line, index) => `${index + 1}. ${oneLine(line.text)}`);
-  const user = [
-    context ? `上下文（不要翻译）：\n${context}` : '',
-    glossary ? `术语表：\n${glossary}` : '',
-    `待翻译（${input.lines.length} 条）：\n${lines.join('\n')}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-
-  return {
-    messages: [
-      { role: 'system', content: SYSTEM },
-      { role: 'user', content: user },
-    ],
-    idMap: input.lines.map((line) => line.id),
-  };
-}
 
 export function buildSingleMessages(
   text: string,

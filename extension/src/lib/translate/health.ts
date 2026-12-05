@@ -51,7 +51,7 @@ export class ProviderHealthStore {
     if (kind === 'policy') {
       entry.policyFailures++;
       // Do not disable a provider for one sensitive line; the scheduler will
-      // switch to local-first after repeated refusals instead.
+      // Keep the provider cooling down after repeated refusals.
       entry.cooldownUntil = Math.max(entry.cooldownUntil, Date.now() + 8_000);
       return;
     }

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, mergeSettings } from '../src/lib/settings/defaults';
+import { mergeSettings } from '../src/lib/settings/defaults';
 
 describe('mergeSettings', () => {
   it('normalizes to the only supported Japanese providers', () => {
     const merged = mergeSettings({
-      pipeline: { mode: 'auto', sourceLang: 'auto' },
+      version: 2,
       providers: {
         translation: [
           {
@@ -28,8 +28,7 @@ describe('mergeSettings', () => {
         ],
       },
     });
-    expect(merged.pipeline.mode).toBe('audio');
-    expect(merged.pipeline.sourceLang).toBe('ja');
+    expect(merged.pipeline.targetLang).toBe('zh-CN');
     expect(merged.providers.translation).toHaveLength(1);
     expect(merged.providers.translation[0]?.id).toBe('opencode-deepseek');
     expect(merged.providers.asr).toHaveLength(1);
@@ -38,7 +37,7 @@ describe('mergeSettings', () => {
 
   it('fills missing fields', () => {
     const merged = mergeSettings({});
-    expect(merged.pipeline.prefetchAheadSec).toBe(DEFAULT_SETTINGS.pipeline.prefetchAheadSec);
+    expect(merged.version).toBe(2);
     expect(merged.ui.autoPause).toBe(true);
   });
 });

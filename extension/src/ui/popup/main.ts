@@ -164,7 +164,6 @@ async function start(): Promise<void> {
       type: 'session.start',
       tabId: tab.id,
       streamId,
-      mode: 'audio',
       intent,
       mediaKey: lookup?.mediaKey,
     });

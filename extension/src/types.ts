@@ -1,4 +1,3 @@
-export type Mode = 'auto' | 'captions' | 'audio';
 export type SessionIntent = 'live' | 'cached';
 export type Layout = 'bilingual' | 'zh' | 'source';
 export type SessionState =
@@ -39,12 +38,6 @@ export interface VideoInfo {
   pageUrl?: string;
   videoIndex?: number;
   ended?: boolean;
-}
-
-export interface CaptionInfo {
-  source: 'youtube' | 'track' | 'dom' | 'none';
-  language?: string;
-  ready: boolean;
 }
 
 export interface LiveLine {
@@ -115,8 +108,6 @@ export interface SessionView {
   active: boolean;
   tabId?: number;
   state: SessionState;
-  mode?: Mode;
-  captionSource?: CaptionInfo['source'];
   detail?: string;
   stats?: SessionStats;
   providers: ProviderRuntimeStatus[];

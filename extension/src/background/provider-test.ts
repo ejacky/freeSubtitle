@@ -4,7 +4,7 @@ import type { ProviderConfig, Settings } from '../lib/settings/schema';
 import type { Secrets } from '../lib/settings/store';
 import { buildTestMessages } from '../lib/translate/prompt';
 import { encodeWav } from '../offscreen/wav';
-import type { LocalTestResult, ProviderTestResult } from '../lib/messaging/protocol';
+import type { ProviderTestResult } from '../lib/messaging/protocol';
 
 function find(settings: Settings, id: string): ProviderConfig | undefined {
   return [...settings.providers.translation, ...settings.providers.asr].find((p) => p.id === id);
@@ -20,10 +20,6 @@ export async function testProvider(
   if (!config) return { ok: false, message: '找不到该服务' };
 
   if (direction === 'asr') {
-    if (config.kind === 'local-whisper') {
-      const res = await testLocalWhisper(settings.local.whisperBaseUrl);
-      return res;
-    }
     if (config.apiKeyStorageKey && !secrets[config.apiKeyStorageKey]) {
       return { ok: false, message: '缺少 API Key' };
     }
@@ -89,58 +85,6 @@ export async function testProvider(
       ok: false,
       latencyMs: Date.now() - started,
       message: String(err instanceof Error ? err.message : err).slice(0, 240),
-    };
-  }
-}
-
-export async function testLocalServices(settings: Settings): Promise<LocalTestResult> {
-  const [ollama, whisper] = await Promise.all([
-    testOllama(settings.local.ollamaBaseUrl, settings.local.ollamaModel),
-    testLocalWhisper(settings.local.whisperBaseUrl),
-  ]);
-  return { ollama, whisper };
-}
-
-async function testOllama(
-  baseUrl: string,
-  model: string,
-): Promise<{ ok: boolean; message: string }> {
-  try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/tags`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return { ok: false, message: `Ollama 返回 ${res.status}` };
-    const json = (await res.json()) as { models?: Array<{ name?: string }> };
-    const names = (json.models ?? []).map((m) => m.name ?? '');
-    if (names.length === 0) return { ok: false, message: 'Ollama 已启动，但没有模型' };
-    if (model && !names.some((name) => name === model || name.startsWith(`${model}:`))) {
-      return {
-        ok: false,
-        message: `已连接，但缺少 ${model}；可执行 ollama pull ${model}`,
-      };
-    }
-    return { ok: true, message: `Ollama 正常（${model}）` };
-  } catch (err) {
-    return {
-      ok: false,
-      message: `无法连接 Ollama：${String(err instanceof Error ? err.message : err)}`,
-    };
-  }
-}
-
-async function testLocalWhisper(baseUrl: string): Promise<{ ok: boolean; message: string }> {
-  try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/health`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return { ok: false, message: `本地 ASR 返回 ${res.status}` };
-    const json = (await res.json()) as { ok?: boolean; model?: string; ready?: boolean };
-    if (!json.ok) return { ok: false, message: '本地 ASR 未就绪' };
-    return { ok: true, message: `本地 ASR 正常（${json.model ?? 'unknown'}）` };
-  } catch (err) {
-    return {
-      ok: false,
-      message: `无法连接本地 ASR：${String(err instanceof Error ? err.message : err)}。请运行 local-asr/server.mjs`,
     };
   }
 }

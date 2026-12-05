@@ -1,7 +1,7 @@
 import { OffscreenManager } from './offscreen-manager';
 import { SessionManager } from './session-manager';
-import { probePage, probeVideo, readYouTubeTracks } from './inject';
-import { testLocalServices, testProvider } from './provider-test';
+import { probePage, probeVideo } from './inject';
+import { testProvider } from './provider-test';
 import { clearCache } from '../lib/translate/cache';
 import { clearTracks, deleteTrack, getTrack, summary } from '../lib/track-store';
 import { mediaKeyFor } from '../lib/media-key';
@@ -75,10 +75,9 @@ async function handleMessage(
       return sessions.start(
         message.tabId,
         message.streamId,
-        message.mode,
+        message.intent,
         settings,
         secrets,
-        message.intent,
         message.mediaKey,
       );
     }
@@ -122,10 +121,6 @@ async function handleMessage(
       const settings = await getSettings(true);
       const secrets = await getSecrets(true);
       return testProvider(settings, secrets, message.providerId, message.direction);
-    }
-    case 'local.test': {
-      const settings = await getSettings(true);
-      return testLocalServices(settings);
     }
     case 'cache.clear':
       await clearCache();
@@ -178,16 +173,8 @@ async function handleMessage(
     case 'logs.get':
       return { logs: getLogs() };
 
-    case 'yt.tracks.request': {
-      const tabId = sender.tab?.id;
-      if (tabId === undefined) return { tracks: [] };
-      return { tracks: await readYouTubeTracks(tabId) };
-    }
-
     case 'content.ready':
     case 'content.video':
-    case 'content.captionSource':
-    case 'content.cues':
     case 'content.time':
     case 'content.seek':
     case 'content.notice':
@@ -245,9 +232,8 @@ chrome.commands.onCommand.addListener((command) => {
     const settings = await getSettings();
     const secrets = await getSecrets();
     if (!settings.privacy.consentAccepted) return;
-    const mode = settings.pipeline.mode;
     let streamId = '';
-    if (mode !== 'captions') {
+    {
       await sessions.prepare().catch((err) => {
         log('warn', 'command.prepare_failed', { error: String(err) });
       });
@@ -263,7 +249,7 @@ chrome.commands.onCommand.addListener((command) => {
       });
       if (!streamId) return;
     }
-    await sessions.start(tab.id, streamId, mode, settings, secrets);
+    await sessions.start(tab.id, streamId, 'live', settings, secrets);
   })();
 });
 

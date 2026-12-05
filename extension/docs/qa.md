@@ -8,7 +8,7 @@
 - [ ] popup / options 无 console 异常
 - [ ] 发布时打 tag 后 `npm run zip` 生成可安装 zip（日常构建不产出 zip）
 
-## YouTube
+## 视频页面
 
 - [ ] 手动字幕：双语同步，seek/全屏/剧场模式正常
 - [ ] 自动字幕（ASR track）：可读取并翻译
@@ -34,10 +34,7 @@
 - [ ] 缺 key：跳过云端，走本地/提示
 - [ ] 400 policy：自动换 provider；无整段空白
 - [ ] 429/500/超时：冷却、重试、最终原文
-- [ ] 同视频 3 次拒绝：切 local-first 并提示
 - [ ] 全部失败：原文 + “未翻译”
-- [ ] Ollama 未启动：明确提示 `OLLAMA_ORIGINS`
-- [ ] local-asr 未启动：明确提示 `node server.mjs`
 
 ## 生命周期
 

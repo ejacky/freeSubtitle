@@ -1,6 +1,6 @@
-import type { Layout, Mode } from '../../types';
+import type { Layout } from '../../types';
 
-export type ProviderKind = 'openai-chat' | 'ollama-native' | 'openai-asr' | 'local-whisper' | 'mock';
+export type ProviderKind = 'openai-chat' | 'openai-asr';
 
 export interface ProviderConfig {
   id: string;
@@ -19,14 +19,9 @@ export interface ProviderConfig {
 }
 
 export interface Settings {
-  version: 1;
+  version: 2;
   pipeline: {
-    mode: Mode;
     targetLang: 'zh-CN';
-    sourceLang: 'auto' | string;
-    prefetchAheadSec: number;
-    maxConcurrent: number;
-    glossary: string;
   };
   output: {
     layout: Layout;
@@ -39,25 +34,9 @@ export interface Settings {
     translation: ProviderConfig[];
     asr: ProviderConfig[];
     timeoutMs: number;
-    maxTokensPerHour: number;
-  };
-  contentPolicy: {
-    mode: 'faithful' | 'soften';
-    localFirst: boolean;
-    switchToLocalAfter: number;
-    showOriginalOnFail: boolean;
-  };
-  local: {
-    ollamaBaseUrl: string;
-    ollamaModel: string;
-    whisperBaseUrl: string;
-    whisperModel: string;
-    threads: number;
   };
   privacy: {
     consentAccepted: boolean;
-    sendAudioToCloud: boolean;
-    debugText: boolean;
   };
   cache: {
     enabled: boolean;
@@ -65,7 +44,6 @@ export interface Settings {
     maxEntries: number;
   };
   ui: {
-    showStatus: boolean;
     autoPause: boolean;
   };
 }
