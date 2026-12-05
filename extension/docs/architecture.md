@@ -1,5 +1,7 @@
 # 架构
 
+实时/缓存细节见 [realtime-cache.md](realtime-cache.md)。
+
 ## 数据流
 
 ```text

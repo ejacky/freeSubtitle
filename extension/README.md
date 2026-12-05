@@ -20,6 +20,8 @@
 - 第二遍 complete 0 请求；partial 会调用 API，可能需再次播放补完；
 - 只支持日语 → 简体中文。
 
+完整产品行为见 [product.md](docs/product.md)，实时/缓存实现见 [realtime-cache.md](docs/realtime-cache.md)，排查见 [troubleshooting.md](docs/troubleshooting.md)。
+
 ## 开发
 
 ```bash

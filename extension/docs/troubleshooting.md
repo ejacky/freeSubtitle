@@ -1,0 +1,171 @@
+# 排查指南
+
+适用版本：0.2.1
+
+## 1. 打开诊断页
+
+入口：
+
+- Popup 底部 → 诊断；
+- 设置页 → 打开诊断页；
+- 或直接打开 `chrome-extension://<id>/debug.html`。
+
+诊断页每秒刷新；页面隐藏时暂停轮询。
+
+## 2. 先看哪里
+
+按顺序：
+
+1. **正在翻译的页面**：title/URL、会话状态、currentTime/duration、paused/muted/DRM；
+2. **当前字幕**：实时/缓存、原文、中文、cue 时间；
+3. **可能的问题**：自动生成的提示；
+4. **音频/Capture**：音频电平、capturePaused、pauseReasons；
+5. **ASR/翻译**：队列、in-flight、provider；
+6. **缓存**：status、cue 数、覆盖率；
+7. **日志**：最近错误。
+
+## 3. 字幕和视频不匹配
+
+### 先看角标
+
+- `缓存 12.3s`：当前字幕来自缓存；数字应接近视频 `currentTime`；
+- `实时`：当前来自实时链路；
+- `实时 · 翻译中`：原文已上屏，中文未完成。
+
+### 对照表
+
+| 现象 | 可能原因 | 看什么 |
+|---|---|---|
+| 角标缓存时间与 currentTime 差很多 | mediaKey 串视频、缓存匹配错、seek 未 rebase | `mediaKey`、`lastSeekFrom/To`、`captureStartVideoTime` |
+| 实时字幕整体超前/滞后 | captureStart 或 t0/t1 映射错 | `captureStartVideoTime`、`generation`、seek 日志 |
+| 缓存 cue 存在但 overlay 不显示 | overlay 未加载 track、当前时间在 gap | `overlayVisible`、`currentCue`、track.cues |
+| 字幕内容串到另一部视频 | 缓存 key 冲突 | `mediaKey`、pageUrl、duration、videoIndex |
+
+### 处理
+
+- 拖到有 cue 的位置，看角标是否变化；
+- 清空缓存后重新实时确认；
+- 若只有某个视频错，优先怀疑 mediaKey；若所有视频错，优先怀疑时间轴/rebase。
+
+## 4. 音频 0%
+
+### 诊断页看
+
+- `audioLevel` 是否持续 0；
+- `audioLevelHistory` 是否有波动；
+- `capturePaused` / `pauseReasons`；
+- `offscreen.active` / `paused`；
+- `streamActive`；
+- `processorMode`（worklet/script/none）；
+- 视频 `muted` / 标签页是否静音。
+
+### 判断
+
+| 状态 | 含义 |
+|---|---|
+| audioLevel 有波动 | capture 链路正常，问题在 ASR/翻译 |
+| audioLevel 0，capturePaused=true | 被 user/auto/seek/buffer 暂停 |
+| audioLevel 0，capturePaused=false | tabCapture/静音/DRM/Worklet 问题 |
+| offscreen.active=false | capture 未启动或已结束 |
+| streamActive=false | 音频轨道结束 |
+| processorMode=none | AudioWorklet/ScriptProcessor 未接上 |
+
+### 常见原因
+
+- 视频本身 muted；
+- 标签页静音；
+- DRM 视频；
+- 自动暂停后没有 resume；
+- tabCapture 权限/约束失败；
+- 视频没有音轨。
+
+日志里看：
+
+```text
+capture.started
+capture.error
+capture.pause
+capture.resume
+audio.segment.received
+audio.segment.cached
+```
+
+## 5. 一直“翻译中”
+
+- ASR 队列是否积压；
+- `asrInFlight` 是否长期为 1；
+- provider 是否 `ok=false`；
+- 最近错误是否有 401/429/超时；
+- 文本是否被拒绝/校验失败。
+
+如果原文也不出，先查 ASR；如果原文出但中文不出，查翻译 provider。
+
+## 6. 有缓存但第二遍仍请求
+
+确认：
+
+- track.status 是否 complete；
+- 当前时间是否有 cue；
+- 当前 VAD 段是否被 cache cue 覆盖 ≥60%；
+- intent 是否 cached（complete 才走 cached）；
+- mediaKey 是否一致。
+
+partial 的设计就是“补缺失”，请求 API 是正常的。
+
+## 7. complete 但当前没有字幕
+
+`complete` 只表示播放到结尾，不表示全部时间有中文。
+
+可能：
+
+- 当前时间在 cue 之间；
+- 静音/无语音；
+- 翻译失败；
+- 缓存有缺口。
+
+看 `currentCue.visible`、track.cues、当前时间；不是播放器坏了。
+
+## 8. 自动暂停
+
+诊断页：
+
+- `autoPaused`；
+- `pauseReasons` 是否含 `auto`；
+- ASR queue/in-flight；
+- 当前 detail。
+
+自动暂停条件：
+
+- live；
+- ASR 有实际积压；
+- lag > 2.5s 持续 1.5s；
+- 每次播放最多一次。
+
+页面卡片 5 秒倒计时；点“继续播放”立即恢复。
+
+## 9. 日志速查
+
+| event | 含义 |
+|---|---|
+| `seek` | 拖动，from/to/generation |
+| `capture.pause` / `capture.resume` | capture 暂停/恢复及原因 |
+| `audio.segment.received` | 收到 VAD 段 |
+| `audio.segment.cached` | 该段被缓存覆盖，跳过 ASR |
+| `provider.failure` | ASR/翻译失败 |
+| `tab.send_failed` | content 未连上/页面刷新 |
+
+## 10. 复制信息
+
+诊断页：
+
+- 复制可读摘要；
+- 复制诊断 JSON。
+
+JSON 会脱敏 Key、Bearer、URL query。报问题时附上：
+
+- 视频 currentTime；
+- 字幕角标；
+- `mediaKey`；
+- `captureStartVideoTime`；
+- `pauseReasons`；
+- 最近 seek/audio/provider 日志。

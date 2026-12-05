@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>日语实时 / 两遍翻译测试台</title>
+<link rel="stylesheet" href="lab.css" />
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>日语实时 / 两遍翻译测试台</h1>
+      <p class="sub">实时优先：边播边译并增量缓存；预翻译是兜底；缓存播放 0 ASR/翻译。仅日语 → 简体中文。</p>
+    </div>
+    <span class="badge">VOD · 可重放视频</span>
+  </header>
+
+  <section class="card">
+    <h2>1. 两个 Key</h2>
+    <p class="hint">只保留 Groq（ASR）和 OpenCode Go（翻译）。Key 只存在当前标签页 sessionStorage。</p>
+    <div class="grid two">
+      <label class="field">
+        <span>Groq API Key</span>
+        <div class="key-row">
+          <input id="groqKey" type="password" autocomplete="off" placeholder="gsk_..." spellcheck="false" />
+          <button id="testGroq" class="mini" type="button">测试</button>
+        </div>
+        <span id="groqStatus" class="hint">未测试</span>
+      </label>
+      <label class="field">
+        <span>OpenCode Go API Key</span>
+        <div class="key-row">
+          <input id="opencodeKey" type="password" autocomplete="off" placeholder="OpenCode Console API key" spellcheck="false" />
+          <button id="testOpenCode" class="mini" type="button">测试</button>
+        </div>
+        <span id="opencodeStatus" class="hint">未测试</span>
+      </label>
+    </div>
+    <div class="grid three" style="margin-top:12px">
+      <label class="field">
+        <span>翻译链路</span>
+        <select id="translator">
+          <option value="opencode">OpenCode Go（relay）</option>
+          <option value="groq">Groq Chat（对照）</option>
+          <option value="none">只 ASR</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>OpenCode Model</span>
+        <input id="opencodeModel" value="deepseek-v4.1-flash" spellcheck="false" />
+      </label>
+      <label class="field">
+        <span>Whisper Model</span>
+        <select id="asrModel">
+          <option value="whisper-large-v3-turbo">whisper-large-v3-turbo</option>
+          <option value="whisper-large-v3">whisper-large-v3</option>
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. 音频源</h2>
+    <p class="hint">页面用本地播放器模拟在线视频的 VOD；扩展真实 tabCapture 验证请在实际视频页进行。</p>
+    <div class="grid three">
+      <label class="field">
+        <span>上传音频</span>
+        <input id="audioFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg" />
+      </label>
+      <div class="actions" style="margin-top:0;align-self:end">
+        <button id="useSample" class="mini" type="button">内置 55 秒日语示例</button>
+        <button id="captureTab" class="mini" type="button">录制在线标签页</button>
+      </div>
+      <div class="actions" style="margin-top:0;align-self:end">
+        <select id="captureSeconds" style="width:auto">
+          <option value="30">30 秒</option>
+          <option value="60" selected>60 秒</option>
+          <option value="120">120 秒</option>
+        </select>
+        <span id="audioMeta" class="hint"></span>
+      </div>
+    </div>
+    <div class="actions">
+      <span id="cacheBadge" class="tag">无缓存</span>
+      <span id="usableBadge" class="tag">中文覆盖 0%</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. 播放与字幕</h2>
+    <div class="video-shell">
+      <div id="subtitle" class="subtitle">
+        <div id="subSrc" class="src"></div>
+        <div id="subZh" class="zh"></div>
+        <div id="subTag" class="sub-tag"></div>
+      </div>
+    </div>
+    <audio id="player" controls preload="auto"></audio>
+    <div class="actions">
+      <span id="timeMeta" class="hint">t=0.0s</span>
+      <span id="cacheCoverage" class="tag">覆盖率 0%</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>4. 播放与自动切换</h2>
+    <p class="hint">不需要选择模式：第一次播放自动实时翻译并缓存；第二次播放自动从缓存取；缓存不完整时自动实时补全。</p>
+    <div class="actions">
+      <button id="playToggle" class="primary" type="button" disabled>播放 / 暂停</button>
+      <button id="stopBtn" class="mini danger" type="button" disabled>停止并保存</button>
+      <button id="clearCache" class="mini danger" type="button">清空本音频缓存</button>
+      <label class="checkline"><input id="autoPause" type="checkbox" checked /> 落后时自动暂停</label>
+      <button id="continueBtn" class="mini" type="button" hidden>继续播放（字幕可能落后）</button>
+      <span id="playState" class="hint">就绪</span>
+    </div>
+    <div class="grid two" style="margin-top:12px">
+      <label class="field">
+        <span>模拟翻译延迟（每个 chunk）</span>
+        <select id="delaySec">
+          <option value="0" selected>0 秒</option>
+          <option value="1">1 秒</option>
+          <option value="2">2 秒</option>
+          <option value="3">3 秒</option>
+        </select>
+      </label>
+      <label class="checkline" style="align-self:end"><input id="failTranslation" type="checkbox" /> 模拟翻译失败（每 3 条失败 1 条）</label>
+    </div>
+    <div id="playStatus" class="status">选音频后点播放：第一次实时缓存，第二次自动读缓存。</div>
+    <div id="metrics" class="meta"></div>
+    <div id="cueWrap" class="table-wrap" hidden>
+      <table>
+        <thead><tr><th>#</th><th>start–end</th><th>ASR 原文</th><th>中文译文</th></tr></thead>
+        <tbody id="cueBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>5. 日志</h2>
+    <div class="actions">
+      <button id="clearLog" class="mini" type="button">清空日志</button>
+    </div>
+    <div id="log" class="log"></div>
+  </section>
+
+  <p class="foot">
+    指标口径：首字幕延迟 = 开始实时到第一条中文字幕出现；缓存覆盖率 = 已缓存 cue 时长 / 音频时长；第二遍 API 必须为 0。<br />
+    页面只支持日语 → 简体中文；不处理直播/无限时长/DRM。音频只发往 Groq，文本只发往你选择的翻译服务。
+  </p>
+</main>
+<script type="module" src="lab.js"></script>
+</body>
+</html>

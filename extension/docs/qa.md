@@ -1,70 +1,86 @@
 # QA 清单
 
+适用版本：0.2.1
+
 ## 加载与构建
 
 - [ ] `npm run typecheck` 无错误
 - [ ] `npm test` 全绿
-- [ ] `npm run build` 生成 `dist/`，`chrome://extensions` 加载无错误
-- [ ] popup / options 无 console 异常
-- [ ] 发布时打 tag 后 `npm run zip` 生成可安装 zip（日常构建不产出 zip）
+- [ ] `npm run build` 生成 `dist/`
+- [ ] `chrome://extensions` 加载无错误
+- [ ] popup / options / debug 无 console 异常
+- [ ] 发布时打 tag 后 `npm run zip` 生成 zip（日常构建不产出）
 
-## 视频页面
+## 实时
 
-- [ ] 手动字幕：双语同步，seek/全屏/剧场模式正常
-- [ ] 自动字幕（ASR track）：可读取并翻译
-- [ ] 直播：DOM 字幕兜底可出中文
-- [ ] 广告：暂停翻译，广告结束恢复
-- [ ] SPA 切换视频：重新抓取字幕，不残留旧 cue
-- [ ] 原生字幕隐藏/恢复
-- [ ] timedtext 403 时自动退到 DOM，不空白
+- [ ] 无缓存从当前位置开始，不 seek 0
+- [ ] ASR 原文先上屏，角标 `实时 · 翻译中`
+- [ ] 翻译完成同一 id 更新中文，角标 `实时`
+- [ ] 暂停中的视频从当前时间播放
+- [ ] 无音轨/静音：提示未检测到音频
+- [ ] tabCapture 失败：显示具体错误，不进入正常会话
+- [ ] DRM：提示不支持
+- [ ] 多视频/iframe：选择最大可见视频，overlay 只出现一次
+- [ ] 全屏：overlay 重挂载
+- [ ] 用户手动暂停优先，恢复后 capture resume
+- [ ] 自动暂停：有 ASR 积压、lag > 2.5s 持续 1.5s，每次播放最多一次
+- [ ] 自动暂停卡片 5 秒倒计时；点继续立即恢复
+- [ ] 页面在后台时轮询/rAF 行为符合预期
 
-## 通用视频
+## 缓存
 
-- [ ] HTML5 TextTrack：预取 + 同步
-- [ ] 无字幕：音频链路 P50 ≤ 6 s，原声不断
-- [ ] 静音/无音轨：提示未检测到音频
-- [ ] 多视频：选择最大播放视频
-- [ ] iframe：帧选举，覆盖层只出现一次
-- [ ] 全屏：覆盖层重挂载
-- [ ] 画中画：提示不显示
+- [ ] 无缓存：intent=live
+- [ ] partial：intent=live；当前 cue 立即显示；只补当前位置之后
+- [ ] complete：intent=cached；不抓音频、不调用 ASR/翻译
+- [ ] complete 当前无 cue：显示缺口，不调用 API
+- [ ] partial 当前无 cue：从当前位置 live 补
+- [ ] 缓存 key 不同（页面/视频/时长）不串轨
+- [ ] 当前时间有缓存时 overlay 立即显示
+- [ ] `实时 / 缓存 x.xs` 角标与 currentTime 对照
+- [ ] track.status complete 只在视频 ended 后
+- [ ] complete 但 usable <100% 可解释
+- [ ] 清空缓存后重新实时
 
-## Provider / 降级
+## seek / 时间轴
 
-- [ ] OpenCode Go 有效 key：翻译正常，`x-opencode-session` 已发送
-- [ ] 缺 key：跳过云端，走本地/提示
-- [ ] 400 policy：自动换 provider；无整段空白
-- [ ] 429/500/超时：冷却、重试、最终原文
-- [ ] 全部失败：原文 + “未翻译”
+- [ ] 拖到未缓存区：从新位置 live
+- [ ] 拖到已缓存区：立即显示缓存
+- [ ] seek 后 captureStartVideoTime rebase
+- [ ] seek 后 generation 增加，live/ASR 队列清空
+- [ ] seek 后 TrackRecord 保留并重新发送给 overlay
+- [ ] 快速连续拖动不会产生 seek 风暴（使用 seeked）
+- [ ] 字幕时间与视频 currentTime 一致
+
+## Provider
+
+- [ ] Groq Key 测试成功/失败提示
+- [ ] OpenCode Key 测试成功/失败提示
+- [ ] 缺 Key：设置页提示，不启动翻译
+- [ ] 401/429/超时：冷却/重试/最终原文，不整段空白
+- [ ] 翻译失败：原文保留，中文未翻译
+- [ ] `x-opencode-session` 已发送
+- [ ] 两个 Key 不出现在日志/诊断 JSON
 
 ## 生命周期
 
-- [ ] 停止：track 释放、原声恢复、覆盖层移除、offscreen 关闭
+- [ ] 停止：capture 释放、原声恢复、overlay 移除、offscreen 关闭
 - [ ] 关闭 tab：会话清理
 - [ ] 刷新页面：旧会话停止或干净恢复
 - [ ] SW 手动终止：offscreen 重连/停止，不卡死
-- [ ] 30–60 分钟连续：内存增长 < 100 MB
+- [ ] 连续 30–60 分钟：内存增长可接受
 
-## 权限/隐私
+## 隐私/权限
 
 - [ ] 安装无 `<all_urls>` 内容脚本警告
-- [ ] 自定义服务域名只在保存时申请权限
-- [ ] 拒绝权限：设置不保存并提示
+- [ ] 仅 `api.groq.com` / `opencode.ai` host
 - [ ] Key 不出现在内容脚本/日志
 - [ ] 清空缓存生效
 - [ ] 首次使用需勾选隐私同意
+- [ ] 诊断页复制 JSON 已脱敏
 
 ## 性能
 
-- [ ] 云端字幕模式 1080p CPU 增量 < 15%
 - [ ] 1 小时视频无 OOM
-- [ ] 本地 ASR RTF 记录；> 0.8 时给出建议
-- [ ] 延迟埋点 P50/P95 记录
-
-## 商店（上架前）
-
-- [ ] 隐私政策 URL
-- [ ] 权限逐项说明
-- [ ] 128×128 图标 + 5 张截图
-- [ ] 单一用途描述
-- [ ] 无默认 API key
-- [ ] 不包含远程代码
+- [ ] ASR 队列不无限增长
+- [ ] 音频电平持续非 0（有声音时）
+- [ ] 延迟/ASR 耗时记录可查
