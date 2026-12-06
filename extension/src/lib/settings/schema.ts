@@ -23,7 +23,7 @@ export interface ProviderConfig {
 }
 
 export interface Settings {
-  version: 2;
+  version: 3;
   translationProvider: 'opencode-deepseek' | 'deepl';
   pipeline: {
     targetLang: 'zh-CN';

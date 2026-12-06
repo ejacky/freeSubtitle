@@ -1,6 +1,6 @@
 # 产品说明：实时字幕与缓存
 
-适用版本：0.2.5
+适用版本：0.3.0
 
 ## 1. 定位
 
@@ -22,7 +22,7 @@ freeSubtitle 把在线视频里的**日语语音**翻译成**简体中文字幕*
 
 ## 翻译服务
 
-Groq 负责日语 ASR；翻译可在 OpenCode Go 与 DeepL 之间切换。切换后旧翻译缓存不会混用。
+Groq 负责日语 ASR；翻译默认 DeepL，可切换 OpenCode Go。切换后旧翻译缓存不会混用。
 
 ## 2. 两种字幕
 
@@ -36,6 +36,10 @@ Groq 负责日语 ASR；翻译可在 OpenCode Go 与 DeepL 之间切换。切换
 - `实时`：当前字幕来自实时 ASR/翻译；
 - `实时 · 翻译中`：原文已显示，中文还在生成；
 - `缓存 12.3s`：来自缓存；数字是 cue 的 start，用来和视频 currentTime 对照。
+
+## 识别与切段
+
+识别固定为实时优先：Whisper Turbo、8 秒分段、上一句 prompt；不向用户暴露模型/VAD/术语参数。详见 [whisper-segmentation.md](whisper-segmentation.md)。
 
 ## 字幕显示与位置
 

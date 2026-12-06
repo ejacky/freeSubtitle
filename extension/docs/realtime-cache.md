@@ -1,6 +1,6 @@
 # 实时与缓存设计
 
-适用版本：0.2.5
+适用版本：0.3.0
 
 本文说明 freeSubtitle 如何从当前播放位置抓音频、何时走实时、何时读缓存，以及字幕时间轴如何匹配。产品行为见 [product.md](product.md)。
 
@@ -44,7 +44,7 @@ video.currentTime
   ├─ Groq Whisper（日语）
   │     └─ 原文先上屏（实时 · 翻译中）
   │
-  ├─ OpenCode Go / DeepL（日语→中文）
+  ├─ DeepL（默认）/ OpenCode Go（日语→中文）
   │     └─ 同一 id 更新中文（实时）
   │
   └─ TrackStore：写 pending cue，翻译完成 patch

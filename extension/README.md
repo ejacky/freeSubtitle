@@ -1,11 +1,11 @@
-# freeSubtitle Chrome 扩展（0.2.5）
+# freeSubtitle Chrome 扩展（0.3.0）
 
 把在线视频的**日语语音**翻译成简体中文字幕。只支持可重放 VOD；不做字幕轨、直播、本地模型或其他语言。
 
 ## 使用
 
 1. 安装/加载 `extension/dist`；
-2. 打开设置，填写 **Groq** Key，并选择翻译服务：**OpenCode Go** 或 **DeepL**；填写对应 Key 并测试；
+2. 打开设置，填写 **Groq** Key；翻译默认 **DeepL**，填写 DeepL Key（没有可切 OpenCode Go）；分别测试；
 3. 勾选隐私同意；
 4. 打开有日语语音的视频，点扩展 → **开始翻译**；
 5. 从当前播放位置开始，边播边出中文字幕并写入缓存；
@@ -21,9 +21,10 @@
 - 自动暂停最多一次：页面内卡片 5 秒倒计时 + 继续播放；
 - 用户手动暂停优先；
 - 第二遍 complete 0 请求；partial 会调用 API，可能需再次播放补完；
+- 识别固定为实时优先：Whisper Turbo / 8 秒分段；
 - 只支持日语 → 简体中文。
 
-缓存机制见 [cache.md](docs/cache.md)，完整产品行为见 [product.md](docs/product.md)，实时/缓存实现见 [realtime-cache.md](docs/realtime-cache.md)，排查见 [troubleshooting.md](docs/troubleshooting.md)。
+缓存机制见 [cache.md](docs/cache.md)，完整产品行为见 [product.md](docs/product.md)，Whisper 切段见 [whisper-segmentation.md](docs/whisper-segmentation.md)，实时/缓存实现见 [realtime-cache.md](docs/realtime-cache.md)，排查见 [troubleshooting.md](docs/troubleshooting.md)。
 
 ## 开发
 
@@ -35,12 +36,13 @@ npm test
 npm run build
 ```
 
-加载 `extension/dist`。当前版本不兼容 0.1.x 的设置/缓存；需要重新填写 Groq Key 和当前翻译服务的 Key。
+加载 `extension/dist`。当前版本不兼容旧设置/字幕缓存；升级后设置回默认，旧字幕轨道不复用。已有 Key 通常保留；缺 Key 会提示。
 
 ## 已知限制
 
 - 只支持有明确时长、可 seek 的 VOD；直播/DRM 不支持；
 - 从当前播放位置开始，不重置位置；
-- OpenCode Go 非编码流量可能限流；DeepL Free 有每月字符额度；
+- 默认 DeepL：Free Key 以 `:fx` 结尾，有每月字符额度，网络/付费要求以 DeepL 为准；
+- OpenCode Go 非编码流量可能限流；
 - 自动暂停最多一次，之后字幕可能落后；
 - 不生成 zip；发布按 AGENTS.md 打 tag。

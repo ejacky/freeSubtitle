@@ -1,6 +1,6 @@
 # 排查指南
 
-适用版本：0.2.5
+适用版本：0.3.0
 
 ## 1. 打开诊断页
 
@@ -11,6 +11,18 @@
 - 或直接打开 `chrome-extension://<id>/debug.html`。
 
 诊断页每秒刷新；页面隐藏时暂停轮询。
+
+## 1.1 默认翻译服务无法工作
+
+默认翻译为 DeepL。
+
+- 缺 DeepL Key：Popup 会提示补 Key，不会自动切 OpenCode；
+- Free Key 以 `:fx` 结尾，使用 `api-free.deepl.com`；
+- 401：Key 无效；
+- 456：DeepL 额度用尽；
+- 429：请求过于频繁；
+- 网络受限：确认代理；
+- 仍不可用：设置中切到 OpenCode Go。
 
 ## 2. 先看哪里
 

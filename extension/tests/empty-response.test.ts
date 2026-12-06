@@ -29,8 +29,10 @@ describe('empty translation response', () => {
   it('retries once and does not write a successful cache entry', async () => {
     const fetchMock = vi.fn(async () => emptySse());
     vi.stubGlobal('fetch', fetchMock);
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    settings.translationProvider = 'opencode-deepseek';
     const service = new TranslationService(
-      structuredClone(DEFAULT_SETTINGS),
+      settings,
       { 'opencode-go': 'key' },
       'empty-test',
     );

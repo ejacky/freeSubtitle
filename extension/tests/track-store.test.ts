@@ -8,10 +8,12 @@ import {
   setIdbFactory,
 } from '../src/lib/track-store';
 import type { TrackRecord } from '../src/types';
+import { REALTIME_ASR_PROFILE } from '../src/lib/asr/realtime';
 
 function record(index: number, promptVersion = 1): TrackRecord {
   return {
-    version: 1,
+    version: 2,
+    asrProfile: REALTIME_ASR_PROFILE,
     mediaKey: `m${index}`,
     pageUrl: 'https://example.test/watch',
     title: `t${index}`,
@@ -43,7 +45,19 @@ describe('track store', () => {
 
   it('ignores a track from another prompt version', async () => {
     await saveTrack(record(1, 1));
-    expect(await getTrack('m1', { promptVersion: 2 })).toBeNull();
-    expect(await getTrack('m1', { promptVersion: 1 })).not.toBeNull();
+    expect(await getTrack('m1', { promptVersion: 2, asrProfile: REALTIME_ASR_PROFILE })).toBeNull();
+    expect(await getTrack('m1', { promptVersion: 1, asrProfile: REALTIME_ASR_PROFILE })).not.toBeNull();
+  });
+
+  it('ignores legacy version 1 tracks', async () => {
+    await saveTrack({ ...record(2), version: 1 } as unknown as TrackRecord);
+    expect(await getTrack('m2')).toBeNull();
+  });
+
+  it('ignores a track from another ASR profile', async () => {
+    await saveTrack(record(3));
+    expect(
+      await getTrack('m3', { promptVersion: 1, asrProfile: 'realtime-v2' }),
+    ).toBeNull();
   });
 });

@@ -345,6 +345,23 @@ button {
   z-index: 50;
 }
 
+.field.current span {
+  color: #111827;
+  font-weight: 600;
+}
+
+.field.current input {
+  border-color: #111827;
+}
+
+.inline-status.ok {
+  color: #147a45;
+}
+
+.inline-status.error {
+  color: #b42318;
+}
+
 .toast.error {
   background: #991b1b;
 }

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { mergeSettings } from '../src/lib/settings/defaults';
 
 describe('mergeSettings', () => {
-  it('normalizes to the only supported Japanese providers', () => {
+  it('normalizes to the supported providers and defaults to DeepL', () => {
     const merged = mergeSettings({
-      version: 2,
+      version: 3,
       providers: {
         translation: [
           {
@@ -29,26 +29,35 @@ describe('mergeSettings', () => {
       },
     });
     expect(merged.pipeline.targetLang).toBe('zh-CN');
-    expect(merged.translationProvider).toBe('opencode-deepseek');
+    expect(merged.translationProvider).toBe('deepl');
     expect(merged.providers.translation.map((p) => p.id)).toEqual([
       'opencode-deepseek',
       'deepl',
     ]);
     expect(merged.providers.asr).toHaveLength(1);
     expect(merged.providers.asr[0]?.id).toBe('groq-whisper');
+    expect(merged.providers.asr[0]?.model).toBe('whisper-large-v3-turbo');
   });
 
   it('fills missing fields', () => {
     const merged = mergeSettings({});
-    expect(merged.version).toBe(2);
+    expect(merged.version).toBe(3);
+    expect(merged.translationProvider).toBe('deepl');
     expect(merged.output.layout).toBe('compact');
     expect(merged.output.opacity).toBe(0.5);
     expect(merged.ui.autoPause).toBe(true);
+    expect('asr' in merged).toBe(false);
+  });
+
+  it('resets old settings instead of migrating them', () => {
+    const merged = mergeSettings({ version: 2, translationProvider: 'opencode-deepseek' });
+    expect(merged.version).toBe(3);
+    expect(merged.translationProvider).toBe('deepl');
   });
 
   it('keeps both translation providers and the selected DeepL provider', () => {
     const merged = mergeSettings({
-      version: 2,
+      version: 3,
       translationProvider: 'deepl',
       providers: {
         translation: [

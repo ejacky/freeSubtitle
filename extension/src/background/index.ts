@@ -2,6 +2,7 @@ import { OffscreenManager } from './offscreen-manager';
 import { SessionManager } from './session-manager';
 import { probeAccessibleFrames, probePage, probeVideo } from './inject';
 import { testProvider } from './provider-test';
+import { resetSettingsAndSession } from './settings-actions';
 import { clearCache } from '../lib/translate/cache';
 import { clearTracks, deleteTrack, getTrack, summary } from '../lib/track-store';
 import { mediaKeyFor } from '../lib/media-key';
@@ -22,6 +23,7 @@ import type { DebugSnapshot } from '../lib/messaging/protocol';
 import type { SettingsView } from '../types';
 import { log } from '../lib/log';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
+import { REALTIME_ASR_PROFILE } from '../lib/asr/realtime';
 
 const offscreen = new OffscreenManager();
 const sessions = new SessionManager(offscreen);
@@ -102,7 +104,7 @@ async function handleMessage(
       return view;
     }
     case 'settings.update': {
-      const previousProvider = settingsCache?.translationProvider;
+      const previous = settingsCache;
       await saveSettings(message.settings);
       if (message.secrets && Object.keys(message.secrets).length > 0) {
         const existing = await loadSecrets();
@@ -111,17 +113,23 @@ async function handleMessage(
       settingsCache = await loadSettings();
       secretsCache = await loadSecrets();
       const providerChanged =
-        previousProvider !== undefined &&
-        previousProvider !== settingsCache.translationProvider &&
-        sessions.activeTabId !== undefined;
-      if (providerChanged) await sessions.stop();
+        previous !== null &&
+        previous !== undefined &&
+        previous.translationProvider !== settingsCache.translationProvider;
+      const restartRequired = Boolean(providerChanged && sessions.activeTabId !== undefined);
+      if (restartRequired) await sessions.stop();
       sessions.applySettings(settingsCache, secretsCache);
-      return { ok: true, settings: settingsCache, restartRequired: providerChanged };
+      return { ok: true, settings: settingsCache, restartRequired };
     }
     case 'settings.reset': {
-      settingsCache = await resetSettings();
       secretsCache = await loadSecrets();
-      sessions.applySettings(settingsCache, secretsCache);
+      settingsCache = await resetSettingsAndSession({
+        activeTabId: sessions.activeTabId,
+        stop: () => sessions.stop(),
+        reset: resetSettings,
+        apply: (settings, secrets) => sessions.applySettings(settings, secrets),
+        secrets: secretsCache,
+      });
       return { ok: true, settings: settingsCache };
     }
     case 'provider.test': {
@@ -154,7 +162,11 @@ async function handleMessage(
       const providerModel = settings.providers.translation.find(
         (provider) => provider.id === settings.translationProvider,
       )?.model;
-      const track = await getTrack(mediaKey, { promptVersion: PROMPT_VERSION, providerModel });
+      const track = await getTrack(mediaKey, {
+        promptVersion: PROMPT_VERSION,
+        providerModel,
+        asrProfile: REALTIME_ASR_PROFILE,
+      });
       return {
         track: summary(track),
         mediaKey,

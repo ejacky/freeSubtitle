@@ -1,10 +1,12 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { TrackRecord } from '../src/types';
+import { REALTIME_ASR_PROFILE } from '../src/lib/asr/realtime';
 import { TrackWriter } from '../src/lib/track-writer';
 
 function track(cues = 0): TrackRecord {
   return {
-    version: 1,
+    version: 2,
+    asrProfile: REALTIME_ASR_PROFILE,
     mediaKey: 'm1',
     pageUrl: 'https://example.test/watch',
     title: 'x',

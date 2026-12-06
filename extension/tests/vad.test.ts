@@ -9,7 +9,6 @@ const CONFIG: VadConfig = {
   minSpeechMs: 300,
   maxSegmentMs: 8000,
   preRollMs: 200,
-  postRollMs: 300,
 };
 
 function tone(seconds: number, amplitude = 0.2): Float32Array {

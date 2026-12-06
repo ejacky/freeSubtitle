@@ -1,4 +1,5 @@
 import type { ProviderConfig, Settings } from './schema';
+import { REALTIME_ASR_MODEL } from '../asr/realtime';
 
 const opencodeHeaders = { 'x-opencode-session': '{{sessionId}}' };
 
@@ -33,15 +34,15 @@ export const DEFAULT_ASR_PROVIDERS: ProviderConfig[] = [
     kind: 'openai-asr',
     label: 'Groq · Whisper Large v3 Turbo',
     baseUrl: 'https://api.groq.com/openai/v1',
-    model: 'whisper-large-v3-turbo',
+    model: REALTIME_ASR_MODEL,
     apiKeyStorageKey: 'groq',
     enabled: true,
   },
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
-  version: 2,
-  translationProvider: 'opencode-deepseek',
+  version: 3,
+  translationProvider: 'deepl',
   pipeline: { targetLang: 'zh-CN' },
   output: {
     layout: 'compact',
@@ -77,13 +78,13 @@ export function mergeSettings(stored: unknown): Settings {
   const base = clone(DEFAULT_SETTINGS);
   if (!stored || typeof stored !== 'object') return base;
   const s = stored as Partial<Settings>;
-  if (s.version !== 2) return base;
+  if (s.version !== 3) return base;
 
   const merged: Settings = {
     ...base,
     ...s,
     translationProvider:
-      s.translationProvider === 'deepl' ? 'deepl' : 'opencode-deepseek',
+      s.translationProvider === 'opencode-deepseek' ? 'opencode-deepseek' : 'deepl',
     pipeline: { targetLang: 'zh-CN' },
     output: { ...base.output, ...(s.output ?? {}) },
     providers: {
@@ -100,7 +101,7 @@ export function mergeSettings(stored: unknown): Settings {
     privacy: { consentAccepted: Boolean(s.privacy?.consentAccepted) },
     cache: { ...base.cache, ...(s.cache ?? {}) },
     ui: { ...base.ui, ...(s.ui ?? {}) },
-    version: 2,
+    version: 3,
   };
 
   const allowedIds = new Set(['opencode-deepseek', 'deepl']);
@@ -117,5 +118,6 @@ export function mergeSettings(stored: unknown): Settings {
   if (merged.providers.asr.length === 0) {
     merged.providers.asr = clone(DEFAULT_ASR_PROVIDERS);
   }
+  merged.providers.asr[0]!.model = REALTIME_ASR_MODEL;
   return merged;
 }

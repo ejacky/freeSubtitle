@@ -53,7 +53,9 @@ function render(): void {
   setup.hidden = keysReady;
   if (!keysReady) {
     const provider = settings!.providers.translation.find((p) => p.id === settings!.translationProvider);
-    setupDetail.textContent = `需要 Groq 与 ${provider?.label ?? settings.translationProvider} 的 Key。`;
+    const suffix =
+      provider?.id === 'deepl' ? '没有 DeepL Key 可切 OpenCode。' : '';
+    setupDetail.textContent = `需要 Groq 与 ${provider?.label ?? settings.translationProvider} 的 Key。${suffix}`;
   }
 
   if (active) {

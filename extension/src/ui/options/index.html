@@ -25,14 +25,15 @@
       <section class="card">
         <div class="card-head">
           <h2>Key 与翻译服务</h2>
-          <p>Groq 负责语音识别；翻译可在 OpenCode Go 与 DeepL 之间选择。</p>
+          <p>Groq 负责语音识别（实时优先：Whisper Turbo / 8 秒分段）。翻译默认 DeepL，可切换 OpenCode Go。</p>
         </div>
         <label class="field">
           <span>翻译服务</span>
           <select id="translationProvider">
-            <option value="opencode-deepseek">OpenCode Go（默认）</option>
-            <option value="deepl">DeepL</option>
+            <option value="deepl">DeepL（默认）</option>
+            <option value="opencode-deepseek">OpenCode Go（可选）</option>
           </select>
+          <p id="providerHint" class="hint"></p>
         </label>
         <div class="grid two">
           <div class="field">
@@ -43,7 +44,7 @@
               <span id="groqStatus" class="inline-status"></span>
             </div>
           </div>
-          <div class="field">
+          <div class="field" data-key-provider="opencode-deepseek">
             <span>OpenCode Go API Key</span>
             <input id="opencodeKey" type="password" autocomplete="off" placeholder="OpenCode Console API key" />
             <div class="row-actions">
@@ -51,7 +52,7 @@
               <span id="opencodeStatus" class="inline-status"></span>
             </div>
           </div>
-          <div class="field">
+          <div class="field" data-key-provider="deepl">
             <span>DeepL API Key</span>
             <input id="deeplKey" type="password" autocomplete="off" placeholder="DeepL API key（Free 以 :fx 结尾）" />
             <div class="row-actions">
@@ -124,11 +125,11 @@
 
       <section class="card about">
         <h2>关于</h2>
-        <p>freeSubtitle 0.2.5 · 日语视频 → 简体中文字幕。只支持可重放 VOD；DRM/直播不支持。</p>
+        <p>freeSubtitle 0.3.0 · 日语视频 → 简体中文字幕。只支持可重放 VOD；DRM/直播不支持。</p>
       </section>
     </main>
 
-    <div id="toast" class="toast" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <script type="module" src="./ui/options.js"></script>
   </body>
 </html>

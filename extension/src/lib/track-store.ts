@@ -62,7 +62,7 @@ function normalize(record: TrackRecord): TrackRecord {
 
 export async function getTrack(
   mediaKey: string,
-  expected?: { promptVersion: number; providerModel?: string },
+  expected?: { promptVersion: number; providerModel?: string; asrProfile: string },
 ): Promise<TrackRecord | null> {
   try {
     const db = await openDb();
@@ -74,9 +74,11 @@ export async function getTrack(
     });
     if (!result) return null;
     const normalized = normalize(result);
+    if (normalized.version !== 2) return null;
     if (expected) {
       if (normalized.promptVersion !== expected.promptVersion) return null;
       if ((normalized.providerModel ?? '') !== (expected.providerModel ?? '')) return null;
+      if (normalized.asrProfile !== expected.asrProfile) return null;
     }
     return normalized;
   } catch {

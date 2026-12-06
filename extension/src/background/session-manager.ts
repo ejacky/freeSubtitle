@@ -7,7 +7,7 @@ import type {
   VideoInfo,
 } from '../types';
 import type { BackgroundToContent, OffscreenEvent } from '../lib/messaging/protocol';
-import { DEFAULT_VAD, sendToTab } from '../lib/messaging/protocol';
+import { sendToTab } from '../lib/messaging/protocol';
 import type { Settings } from '../lib/settings/schema';
 import type { Secrets } from '../lib/settings/store';
 import { TranslationService } from '../lib/translate/service';
@@ -22,6 +22,7 @@ import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
 import { selectFrame } from '../lib/frame-selection';
 import { isNoopSeek } from '../lib/seek';
+import { REALTIME_ASR, REALTIME_ASR_PROFILE, REALTIME_PROMPT_CHARS } from '../lib/asr/realtime';
 
 interface AsrItem {
   seq: number;
@@ -174,8 +175,13 @@ export class SessionManager {
         (provider) => provider.id === settings.translationProvider,
       )?.model;
       session.track =
-        (await getTrack(mediaKey, { promptVersion: PROMPT_VERSION, providerModel })) ?? {
-          version: 1,
+        (await getTrack(mediaKey, {
+          promptVersion: PROMPT_VERSION,
+          providerModel,
+          asrProfile: REALTIME_ASR_PROFILE,
+        })) ?? {
+          version: 2,
+          asrProfile: REALTIME_ASR_PROFILE,
           mediaKey,
           pageUrl: '',
           title: '',
@@ -214,7 +220,7 @@ export class SessionManager {
           tabId,
           streamId,
           generation: 0,
-          vad: DEFAULT_VAD,
+          vad: REALTIME_ASR.vad,
         });
       }
 
@@ -598,7 +604,10 @@ export class SessionManager {
   }
 
   private async transcribeOne(session: Session, item: AsrItem): Promise<void> {
-    const prompt = truncateToApproxTokens(session.lastContext.at(-1) ?? '', 160);
+    const prompt = truncateToApproxTokens(
+      session.lastContext.at(-1) ?? '',
+      REALTIME_PROMPT_CHARS,
+    );
     const result = await session.service.transcribe(item.wav, {
       language: 'ja',
       prompt,

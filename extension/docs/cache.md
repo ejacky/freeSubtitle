@@ -1,6 +1,6 @@
 # 缓存机制交接文档
 
-适用版本：0.2.5
+适用版本：0.3.0
 
 这篇文档只回答一个问题：
 
@@ -46,7 +46,8 @@ KeyPath：mediaKey
 
 ```ts
 {
-  version: 1,
+  version: 2,
+  asrProfile: 'realtime-v1',
   mediaKey: string,
   pageUrl: string,
   title: string,
@@ -85,7 +86,8 @@ KeyPath：mediaKey
 - `processedChunks` 当前基本未使用；
 - 写入经过 TrackWriter：内存 dirty + 约 800ms 合并写；
 - 正常 stop 会 flush；SW 被强杀时最后约 1 秒 cue 可能未落盘；
-- promptVersion/providerModel 不匹配的旧记录会被忽略。
+- promptVersion/providerModel/asrProfile 不匹配的旧记录会被忽略；
+- 旧 version 1 轨道直接忽略。
 
 ### DB2：文本翻译缓存
 

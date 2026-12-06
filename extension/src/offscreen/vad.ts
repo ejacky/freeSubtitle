@@ -113,7 +113,7 @@ export class VadSegmenter {
       // forced cut is not lost.
       const overlapFrames = Math.min(
         this.segmentFrames.length,
-        Math.round(300 / this.config.frameMs),
+        Math.round((this.config.overlapMs ?? 300) / this.config.frameMs),
       );
       const overlap = this.segmentFrames.slice(-overlapFrames);
       this.segmentFrames = overlap;

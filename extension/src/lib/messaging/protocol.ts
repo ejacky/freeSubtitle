@@ -222,7 +222,7 @@ export interface VadConfig {
   minSpeechMs: number;
   maxSegmentMs: number;
   preRollMs: number;
-  postRollMs: number;
+  overlapMs?: number;
 }
 
 export const DEFAULT_VAD: VadConfig = {
@@ -232,7 +232,7 @@ export const DEFAULT_VAD: VadConfig = {
   minSpeechMs: 400,
   maxSegmentMs: 8000,
   preRollMs: 200,
-  postRollMs: 300,
+  overlapMs: 300,
 };
 
 export type OffscreenCommand =

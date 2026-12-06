@@ -1,6 +1,6 @@
 # QA 清单
 
-适用版本：0.2.5
+适用版本：0.3.0
 
 ## 加载与构建
 
@@ -10,6 +10,17 @@
 - [ ] `chrome://extensions` 加载无错误
 - [ ] popup / options / debug 无 console 异常
 - [ ] 发布时打 tag 后 `npm run zip` 生成 zip（日常构建不产出）
+
+## 识别质量
+
+切段与参数说明见 [whisper-segmentation.md](whisper-segmentation.md)。
+
+
+- [ ] 默认 Whisper 为 turbo，8 秒分段
+- [ ] 设置页不出现 preset/model/prompt/术语/归一化控件
+- [ ] 识别配置变更后旧 TrackRecord 不复用
+- [ ] large-v3 不可用时有明确错误（仅内部评测）
+- [ ] 30–50 条日语样本 CER 对比记录（未完成前不宣称质量优化）
 
 ## 字幕显示
 
@@ -100,6 +111,9 @@
 
 - [ ] 安装无 `<all_urls>` 内容脚本警告
 - [ ] 仅 `api.groq.com` / `opencode.ai` / DeepL host
+- [ ] 默认翻译 DeepL；OpenCode 可选
+- [ ] 默认 Whisper turbo / 8s；无 ASR 选项
+- [ ] 旧 Settings v2 / TrackRecord v1 被忽略
 - [ ] Key 不出现在内容脚本/日志
 - [ ] 清空缓存生效
 - [ ] 首次使用需勾选隐私同意

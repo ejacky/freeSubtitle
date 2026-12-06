@@ -60,7 +60,8 @@ export interface TrackCue {
 }
 
 export interface TrackRecord {
-  version: 1;
+  version: 2;
+  asrProfile: string;
   mediaKey: string;
   pageUrl: string;
   title: string;
