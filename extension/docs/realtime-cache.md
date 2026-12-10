@@ -162,31 +162,10 @@ captureStartVideoTime = 新 currentTime
 | reason | 触发 |
 |---|---|
 | `user` | 用户暂停视频 |
-| `auto` | 字幕落后自动暂停 |
 | `seek` | 预留/seek 过程 |
 | `buffer` | 预留缓冲 |
 
-capture 只有在 reason 集合为空时 resume。
-
-### 自动暂停
-
-条件：
-
-- intent = live；
-- 自动暂停开启；
-- 本次播放尚未自动暂停；
-- ASR 队列/in-flight 有实际积压；
-- `currentTime - frontier > 2.5s` 持续 1.5s。
-
-动作：
-
-- 暂停视频 + capture；
-- 页面内卡片 5 秒倒计时；
-- 用户点“继续播放”立即恢复；
-- 5 秒后自动恢复；
-- 每次播放最多一次。
-
-`frontier` 从当前 `captureStartVideoTime` 起算，不使用整条缓存轨的最大 end，避免从中间开始被旧缓存误判。
+capture 只有在 reason 集合为空时 resume。`seek` / `buffer` 目前只是预留值，不会被主动添加；字幕落后不再自动暂停视频。
 
 ## 8. 失败模式
 

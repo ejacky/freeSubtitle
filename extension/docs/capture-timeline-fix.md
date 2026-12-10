@@ -102,7 +102,7 @@ capture.pause → flush 旧段 → vad=null
 恢复 beginResume → epoch++ → 重建 VAD
 ```
 
-`resumeAfterAutoPause()` 不直接写锚点；由 `beginResume()` 统一处理。
+`resumeAfterAutoPause()` 不直接写锚点；由 `beginResume()` 统一处理（注：自动暂停已在 0.4.2 移除，该函数不再存在；`beginResume()` 仍用于用户暂停恢复）。
 
 ## 6. 短暂停
 
@@ -118,7 +118,7 @@ capture.pause → flush 旧段 → vad=null
 - `updateFrame`：只在音频时钟启动前、且 `activeFrameId === frameId` 时锚定；启动后的首锚由 `handleAudioSegment` 的自愈给出（`handleTime` 只在 seek 分支写锚）；
 - stale generation/epoch 段先守卫，再更新 `lastAudibleAt/lastSegmentAt`；
 - `handleTime`：finite/>=0 才 `timeKnown=true`；
-- `cachedCovers` / `maybeAutoPause`：未锚定短路；
+- `cachedCovers`：未锚定短路（自动暂停已移除，`maybeAutoPause` 不再存在）；
 - `segmentWindow` 为 null 时不入队。
 
 ## 8. 首帧占位

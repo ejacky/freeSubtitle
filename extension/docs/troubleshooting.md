@@ -79,7 +79,7 @@
 | 状态 | 含义 |
 |---|---|
 | audioLevel 有波动 | capture 链路正常，问题在 ASR/翻译 |
-| audioLevel 0，capturePaused=true | 被 user/auto 暂停（seek/buffer 为预留原因） |
+| audioLevel 0，capturePaused=true | 被 user 暂停（seek/buffer 为预留原因） |
 | audioLevel 0，capturePaused=false | tabCapture/静音/DRM/Worklet 问题 |
 | offscreen.active=false | capture 未启动或已结束 |
 | streamActive=false | 音频轨道结束 |
@@ -90,7 +90,6 @@
 - 视频本身 muted；
 - 标签页静音；
 - DRM 视频；
-- 自动暂停后没有 resume；
 - tabCapture 权限/约束失败；
 - 视频没有音轨。
 
@@ -140,25 +139,7 @@ partial 的设计就是“补缺失”，请求 API 是正常的。
 
 看 `currentCue.visible`、track.cues、当前时间；不是播放器坏了。
 
-## 8. 自动暂停
-
-诊断页：
-
-- `autoPaused`；
-- `pauseReasons` 是否含 `auto`；
-- ASR queue/in-flight；
-- 当前 detail。
-
-自动暂停条件：
-
-- live；
-- ASR 有实际积压；
-- lag > 2.5s 持续 1.5s；
-- 每次播放最多一次。
-
-页面卡片 5 秒倒计时；点“继续播放”立即恢复。
-
-## 9. 日志速查
+## 8. 日志速查
 
 | event | 含义 |
 |---|---|

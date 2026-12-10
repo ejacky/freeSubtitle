@@ -45,8 +45,16 @@ describe('mergeSettings', () => {
     expect(merged.translationProvider).toBe('deepl');
     expect(merged.output.layout).toBe('compact');
     expect(merged.output.opacity).toBe(0.5);
-    expect(merged.ui.autoPause).toBe(true);
     expect('asr' in merged).toBe(false);
+  });
+
+  it('still loads a settings object that carries the removed ui.autoPause', () => {
+    const base = mergeSettings({});
+    const stored = { ...base, ui: { autoPause: false } };
+    const merged = mergeSettings(stored);
+    expect(merged.version).toBe(3);
+    expect(merged.output.layout).toBe('compact');
+    expect(merged.providers.translation.length).toBeGreaterThan(0);
   });
 
   it('resets old settings instead of migrating them', () => {
