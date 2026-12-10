@@ -25,6 +25,7 @@ import { log } from '../lib/log';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { REALTIME_ASR_PROFILE } from '../lib/asr/realtime';
 import { TIMELINE_VERSION } from '../lib/capture-session';
+import { trackWriters } from '../lib/track-writer-registry';
 
 const offscreen = new OffscreenManager();
 const sessions = new SessionManager(offscreen);
@@ -140,6 +141,7 @@ async function handleMessage(
     }
     case 'cache.clear':
       await sessions.stop();
+      trackWriters.bumpClearGeneration();
       await clearCache();
       await clearTracks();
       return { ok: true };
@@ -180,6 +182,7 @@ async function handleMessage(
     }
     case 'track.clear': {
       await sessions.stop();
+      trackWriters.bumpClearGeneration();
       if (message.mediaKey) await deleteTrack(message.mediaKey);
       else await clearTracks();
       return { ok: true };

@@ -4,6 +4,7 @@ import { pruneTracks, saveTrack } from './track-store';
 interface DirtyEntry {
   record: TrackRecord;
   version: number;
+  generation: number;
 }
 
 export interface TrackWriterStats {
@@ -28,6 +29,7 @@ export class TrackWriter {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private inflight = new Map<string, Promise<void>>();
   private activeMediaKey: string | undefined;
+  private clearGen = 0;
   private lastPruneAt = 0;
   private readonly debounceMs = 800;
   private readonly pruneevery = 20;
@@ -53,19 +55,45 @@ export class TrackWriter {
     this.activeMediaKey = mediaKey;
   }
 
+  /** Bumped by cache.clear; in-flight writes from the previous generation are dropped. */
+  bumpClearGeneration(): void {
+    this.clearGen++;
+    this.dirty.clear();
+  }
+
+  get clearGeneration(): number {
+    return this.clearGen;
+  }
+
   markDirty(record: TrackRecord): void {
     if (!record.mediaKey) return;
     const version = (this.versions.get(record.mediaKey) ?? 0) + 1;
+    const generation = this.clearGen;
     this.versions.set(record.mediaKey, version);
-    this.dirty.set(record.mediaKey, { record, version });
+    this.dirty.set(record.mediaKey, { record, version, generation });
     this.counters.cues = Math.max(this.counters.cues, record.cues.length);
     this.schedule(record.mediaKey);
   }
 
   appendCue(record: TrackRecord, cue: TrackCue): void {
     const index = record.cues.findIndex((item) => item.id === cue.id);
-    if (index >= 0) record.cues[index] = cue;
-    else record.cues.push(cue);
+    if (index >= 0) {
+      const existing = record.cues[index]!;
+      // Never overwrite an already translated cue with a different time window
+      // (e.g. the same seconds re-recognized after a seek).
+      if (
+        existing.status === 'ok' &&
+        (Math.abs(existing.start - cue.start) > 0.05 || Math.abs(existing.end - cue.end) > 0.05)
+      ) {
+        return;
+      }
+      record.cues[index] = cue;
+    } else {
+      if (record.cues.some((item) => item.status === 'ok' && item.zh.trim() !== '' && overlapRatio(item, cue) >= 0.6)) {
+        return;
+      }
+      record.cues.push(cue);
+    }
     record.cues.sort((a, b) => a.start - b.start);
     record.updatedAt = Date.now();
     this.markDirty(record);
@@ -80,8 +108,10 @@ export class TrackWriter {
   }
 
   async flushNow(mediaKey?: string): Promise<void> {
-    const keys = mediaKey ? [mediaKey] : [...this.dirty.keys(), ...this.inflight.keys()];
-    await Promise.all([...new Set(keys)].map((key) => this.flushKey(key)));
+    // A blanket flush would let one owner write records it does not hold.
+    // Callers must pass the mediaKey they own.
+    if (!mediaKey) return;
+    await this.flushKey(mediaKey);
     this.counters.flushes++;
     this.counters.lastFlushMs = Date.now();
     await this.maybePrune();
@@ -143,6 +173,10 @@ export class TrackWriter {
 
     while (this.dirty.has(mediaKey)) {
       const entry = this.dirty.get(mediaKey)!;
+      if (entry.generation !== this.clearGen) {
+        this.dirty.delete(mediaKey);
+        return;
+      }
       const snapshot = cloneRecord(entry.record);
       await this.persist(snapshot);
       this.counters.puts++;
@@ -166,4 +200,10 @@ function cloneRecord(record: TrackRecord): TrackRecord {
     cues: record.cues.map((cue) => ({ ...cue })),
     processedChunks: [...record.processedChunks],
   };
+}
+
+function overlapRatio(a: { start: number; end: number }, b: { start: number; end: number }): number {
+  const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+  const span = Math.min(a.end - a.start, b.end - b.start);
+  return span <= 0 ? 0 : Math.max(0, overlap) / span;
 }

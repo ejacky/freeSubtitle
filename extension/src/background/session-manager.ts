@@ -18,7 +18,7 @@ import { base64ToArrayBuffer } from '../lib/base64';
 import { injectContent, injectFrameContent } from './inject';
 import type { OffscreenManager } from './offscreen-manager';
 import { getTrack, summary } from '../lib/track-store';
-import { TrackWriter } from '../lib/track-writer';
+import { trackWriters } from '../lib/track-writer-registry';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
 import { selectFrame } from '../lib/frame-selection';
@@ -98,7 +98,7 @@ const MAX_ASR_QUEUE = 32;
 export class SessionManager {
   private session: Session | null = null;
   private closeTimer?: ReturnType<typeof setTimeout>;
-  private readonly writer = new TrackWriter();
+  private readonly writer = trackWriters.writer;
 
   constructor(private readonly offscreen: OffscreenManager) {
     this.offscreen.onEvent((event) => this.handleOffscreenEvent(event));
@@ -127,6 +127,11 @@ export class SessionManager {
     }
 
     const sessionId = crypto.randomUUID();
+    if (mediaKey && !trackWriters.claim(mediaKey, sessionId)) {
+      // The background backfill still holds this key; it releases at the end of
+      // its current tick, so taking the lease here is best-effort.
+      log('warn', 'track.lease_busy', { mediaKey, holder: trackWriters.holder(mediaKey) });
+    }
     const startedAt = Date.now();
     const topPageUrl = await chrome.tabs.get(tabId).then((tab) => tab.url).catch(() => undefined);
     const session: Session = {
@@ -334,6 +339,7 @@ export class SessionManager {
 
     await this.writer.flushNow(session.mediaKey);
     this.writer.setActiveMediaKey(undefined);
+    trackWriters.release(session.mediaKey, session.sessionId);
     this.session = null;
     if (session.audioTimer) clearTimeout(session.audioTimer);
     if (session.fallbackTimer) clearTimeout(session.fallbackTimer);
