@@ -133,6 +133,15 @@ export interface SessionDebug {
   audioLevel?: number;
   asrQueue?: number;
   asrInFlight?: number;
+  translateQueue?: number;
+  pipeline?: {
+    asrQueue: number;
+    translateQueue: number;
+    asrInFlight: number;
+    translateInFlight: number;
+    dropped: number;
+    spilled: number;
+  };
   autoPaused?: boolean;
   userPaused?: boolean;
   captureStartVideoTime?: number;

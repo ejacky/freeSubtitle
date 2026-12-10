@@ -124,10 +124,13 @@ export class SessionManager {
     }
 
     const sessionId = crypto.randomUUID();
-    if (mediaKey && !trackWriters.claim(mediaKey, sessionId)) {
-      // The background backfill still holds this key; it releases at the end of
-      // its current tick, so taking the lease here is best-effort.
-      log('warn', 'track.lease_busy', { mediaKey, holder: trackWriters.holder(mediaKey) });
+    if (mediaKey) {
+      // The background backfill may still hold this key after a tick started.
+      const free = await trackWriters.waitFree(mediaKey);
+      if (!free || !trackWriters.claim(mediaKey, sessionId)) {
+        log('warn', 'track.lease_busy', { mediaKey, holder: trackWriters.holder(mediaKey) });
+        return { ok: false, error: '缓存正在后台补全，请稍后重试' };
+      }
     }
     const startedAt = Date.now();
     const topPageUrl = await chrome.tabs.get(tabId).then((tab) => tab.url).catch(() => undefined);
@@ -332,6 +335,13 @@ export class SessionManager {
     }
     if (tabId !== undefined && session.tabId !== tabId) return;
 
+    // Let in-flight recognition/translation land before the session is torn
+    // down, but never let a slow provider hold the stop for long.
+    await Promise.race([
+      session.pipeline.whenIdle(),
+      new Promise<void>((resolve) => setTimeout(resolve, 500)),
+    ]);
+    session.pipeline.close();
     await this.writer.flushNow(session.mediaKey);
     this.writer.setActiveMediaKey(undefined);
     trackWriters.release(session.mediaKey, session.sessionId);
@@ -397,6 +407,7 @@ export class SessionManager {
       asrQueue: session.pipeline.stats().asrQueue,
       asrInFlight: session.pipeline.stats().asrInFlight,
       translateQueue: session.pipeline.stats().translateQueue,
+      pipeline: session.pipeline.stats(),
       autoPaused: session.autoPaused,
       userPaused: session.userPaused,
       captureStartVideoTime: session.captureStartVideoTime,
@@ -713,11 +724,13 @@ export class SessionManager {
       translate: async (_task, text) => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), LIVE_TRANSLATE_TIMEOUT_MS);
+        const startedAt = Date.now();
         try {
           const hit = await session.service.translateText(text, [], {
             signal: controller.signal,
             timeoutMs: LIVE_TRANSLATE_TIMEOUT_MS,
           });
+          session.stats.lastLatencyMs = Date.now() - startedAt;
           return { zh: hit.zh, status: hit.status === 'failed' ? 'failed' : 'ok' };
         } catch {
           return { zh: '', status: 'failed' as const };
@@ -764,8 +777,12 @@ export class SessionManager {
     }
     session.stats.translatedCues++;
     session.state = status === 'failed' ? 'degraded' : 'running';
-    this.upsertLive(session, { id, source: text, zh, t0: task.t0, t1: task.t1, status });
-    this.sendLive(session);
+    // Source-only lines are not wanted; a failed translation stays in the cue
+    // (for the backfill to retry) but is not pushed to the overlay.
+    if (status === 'ok' && zh.trim() !== '') {
+      this.upsertLive(session, { id, source: text, zh, t0: task.t0, t1: task.t1, status });
+      this.sendLive(session);
+    }
   }
 
   private upsertLive(session: Session, line: LiveLine): void {

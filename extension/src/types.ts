@@ -59,19 +59,6 @@ export interface TrackCue {
   status: 'pending' | 'ok' | 'failed' | 'source';
 }
 
-export interface AsrItem {
-  seq: number;
-  wav: ArrayBuffer;
-  t0: number;
-  t1: number;
-  generation: number;
-  controller: AbortController;
-  start: number;
-  end: number;
-  /** False when the cue has no real video timeline and must stay out of the store. */
-  persist: boolean;
-}
-
 export interface TrackRecord {
   version: 2;
   asrProfile: string;
