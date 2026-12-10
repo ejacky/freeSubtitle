@@ -639,7 +639,11 @@ export class SubtitleOverlay {
       this.hideCue();
       return;
     }
-    if (cue || liveVisible) this.clearPlaceholder();
+    // While paused keep the paused hint even when a cue/live line is showing:
+    // render() already hides it behind them, and it must survive the 15 s live
+    // window so the hint is still visible afterwards.
+    const paused = Boolean(this.video?.paused) && !this.video?.ended;
+    if ((cue || liveVisible) && !paused) this.clearPlaceholder();
 
     const fontPx = Math.round(
       Math.min(42, Math.max(16, rect.height * 0.038 * this.settings.output.fontScale)),

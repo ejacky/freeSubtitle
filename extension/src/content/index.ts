@@ -54,7 +54,11 @@ function init(): void {
       if (!sessionStarted || !frameActive) return;
       if (intent === 'live' && info.paused !== lastPaused) {
         lastPaused = info.paused;
-        if (info.paused) {
+        if (info.ended) {
+          // Playback finished: the paused tick that follows must not resurrect
+          // the "paused" hint.
+          overlay?.clearPlaceholder();
+        } else if (info.paused) {
           overlay?.showPausedPlaceholder('已暂停，继续播放后生成字幕');
         } else {
           overlay?.clearPlaceholder();
@@ -78,10 +82,12 @@ function init(): void {
       overlay?.clearLive();
       overlay?.hideBuffer();
       const time = registry.video?.currentTime ?? 0;
-      if (registry.video?.paused) {
-        overlay?.showPausedPlaceholder('已暂停，继续播放后生成字幕');
-      } else if (!overlay?.hasCueAt(time)) {
-        overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
+      if (intent === 'live') {
+        if (registry.video?.paused) {
+          overlay?.showPausedPlaceholder('已暂停，继续播放后生成字幕');
+        } else if (!overlay?.hasCueAt(time)) {
+          overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
+        }
       }
       send({ type: 'content.seek', generation, currentTime: time });
     },

@@ -68,6 +68,8 @@ export interface AsrItem {
   controller: AbortController;
   start: number;
   end: number;
+  /** False when the cue has no real video timeline and must stay out of the store. */
+  persist: boolean;
 }
 
 export interface TrackRecord {

@@ -620,11 +620,14 @@ export class SessionManager {
         });
       }
     }
-    if (!isCaptureAnchored(anchor) && !session.track) {
-      // No mediaKey means no timeline is persisted (hotkey start, fallback
-      // overlay): subtitles are live-only, so a 0-based clock is enough. Drop
-      // this branch and such sessions would go silent.
+    // No video time has ever been reported (popup started on a player the
+    // content script cannot see, or no <video> at all). There is no timeline to
+    // map onto, so fall back to a 0-based clock and keep these cues out of the
+    // track store: they would poison the cache for the next playback.
+    let persist = true;
+    if (!isCaptureAnchored(anchor) && !session.timeKnown) {
       anchor = 0;
+      persist = false;
     }
     if (!isCaptureAnchored(anchor)) {
       session.stats.unanchoredCount++;
@@ -633,7 +636,7 @@ export class SessionManager {
     }
     const window = computeSegmentWindow(anchor, event.t0, event.t1);
     if (!window) return;
-    if (this.cachedCovers(session, window.start, window.end)) return;
+    if (persist && this.cachedCovers(session, window.start, window.end)) return;
 
     const wav = base64ToArrayBuffer(event.wavBase64);
     session.asrQueue.push({
@@ -645,6 +648,7 @@ export class SessionManager {
       controller: new AbortController(),
       start: window.start,
       end: window.end,
+      persist,
     });
     if (session.asrQueue.length > MAX_ASR_QUEUE) {
       session.state = 'degraded';
@@ -704,7 +708,7 @@ export class SessionManager {
     const end = item.end;
     const pending: LiveLine = { id, source: deduped, zh: '', t0: item.t0, t1: item.t1, status: 'pending' };
     this.upsertLive(session, pending);
-    if (session.track) {
+    if (session.track && item.persist) {
       const cue: TrackCue = { id, start, end, src: deduped, zh: '', status: 'pending' };
       this.writer.appendCue(session.track, cue);
     }
@@ -717,7 +721,9 @@ export class SessionManager {
       if (this.session !== session || item.generation !== session.generation) return;
       const done: LiveLine = { ...pending, zh: hit.zh, status: hit.status };
       this.upsertLive(session, done);
-      if (session.track) this.writer.patchCue(session.track, id, { zh: hit.zh, status: hit.status });
+      if (session.track && item.persist) {
+        this.writer.patchCue(session.track, id, { zh: hit.zh, status: hit.status });
+      }
       session.stats.lastLatencyMs = Date.now() - startedAt;
       session.stats.translatedCues++;
       session.state = hit.status === 'failed' ? 'degraded' : 'running';
@@ -725,7 +731,7 @@ export class SessionManager {
     } catch (err) {
       const done: LiveLine = { ...pending, status: 'failed' };
       this.upsertLive(session, done);
-      if (session.track) this.writer.patchCue(session.track, id, { status: 'failed' });
+      if (session.track && item.persist) this.writer.patchCue(session.track, id, { status: 'failed' });
       session.state = 'degraded';
       log('warn', 'translate.failed', { error: String(err) });
       this.sendLive(session);

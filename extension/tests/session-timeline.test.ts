@@ -4,6 +4,7 @@ import { SessionManager } from '../src/background/session-manager';
 import { CAPTURE_UNANCHORED } from '../src/lib/capture-clock';
 import type { OffscreenEvent } from '../src/lib/messaging/protocol';
 import { DEFAULT_SETTINGS } from '../src/lib/settings/defaults';
+import { saveTrack } from '../src/lib/track-store';
 import type { VideoInfo } from '../src/types';
 
 vi.mock('../src/background/inject', () => ({
@@ -18,6 +19,30 @@ vi.mock('../src/lib/track-store', () => ({
   summary: vi.fn(() => ({ found: false })),
   saveTrack: vi.fn(async () => undefined),
   pruneTracks: vi.fn(async () => undefined),
+}));
+
+vi.mock('../src/lib/translate/service', () => ({
+  TranslationService: class {
+    async transcribe() {
+      return { text: 'テスト', language: 'ja', provider: 'mock' };
+    }
+
+    async translateText() {
+      return { zh: '测试', provider: 'mock', status: 'ok' };
+    }
+
+    getProviderStatuses() {
+      return [];
+    }
+
+    updateSettings() {
+      // no-op
+    }
+
+    stop() {
+      // no-op
+    }
+  },
 }));
 
 /** The ZERO placeholder the content script sends when a frame has no <video>. */
@@ -163,6 +188,78 @@ describe('session timeline wiring', () => {
     expect(snap.timeKnown).toBe(true);
   });
 
+  it('does not anchor a ZERO placeholder even from the active frame', async () => {
+    manager = await startLive(offscreen);
+    manager.handleContentMessage({ type: 'content.ready', video: ZERO }, SENDER);
+    await flush();
+    // The frame is active now; a second ZERO arrives from it (activateFrame ->
+    // announce), which is exactly the regression path.
+    manager.handleContentMessage({ type: 'content.video', video: ZERO }, SENDER);
+    await flush();
+
+    expect(manager.debugSnapshot()?.captureStartVideoTime).toBe(CAPTURE_UNANCHORED);
+    expect(manager.debugSnapshot()?.timeKnown).toBe(false);
+  });
+
+  it('ignores a ZERO placeholder after a real video anchored the clock', async () => {
+    manager = await startLive(offscreen);
+    await activateWithRealVideo(manager);
+    manager.handleContentMessage({ type: 'content.video', video: ZERO }, SENDER);
+    await flush();
+
+    expect(manager.debugSnapshot()?.captureStartVideoTime).toBe(12.5);
+  });
+
+  it('accepts segments without a timeline but keeps them out of the track store', async () => {
+    // Popup found a video (mediaKey set) but the content script never reports a
+    // <video>: no content.time at all, so no anchor and no timeKnown.
+    manager = await startLive(offscreen);
+    vi.mocked(saveTrack).mockClear();
+    offscreen.emit({
+      type: 'audio.segment',
+      tabId: 1,
+      seq: 1,
+      wavBase64: '',
+      t0: 0,
+      t1: 1,
+      rms: 0.1,
+      generation: 0,
+      epoch: 1,
+    });
+    const stats = manager.debugSnapshot()!.stats;
+    expect(stats.unanchoredCount).toBe(0);
+    expect(stats.staleSegmentCount).toBe(0);
+    // Let ASR/translation finish so any cue would have been appended and the
+    // writer's debounce timer scheduled.
+    await flush();
+    // Past the track writer's 800 ms debounce: the cue has no real video time,
+    // so nothing may be persisted.
+    vi.advanceTimersByTime(1000);
+    await flush();
+    expect(vi.mocked(saveTrack)).not.toHaveBeenCalled();
+  });
+
+  it('persists the cue once a real video timeline is known', async () => {
+    manager = await startLive(offscreen);
+    await activateWithRealVideo(manager);
+    vi.mocked(saveTrack).mockClear();
+    offscreen.emit({
+      type: 'audio.segment',
+      tabId: 1,
+      seq: 1,
+      wavBase64: '',
+      t0: 0,
+      t1: 1,
+      rms: 0.1,
+      generation: 0,
+      epoch: 1,
+    });
+    await flush();
+    vi.advanceTimersByTime(1000);
+    await flush();
+    expect(vi.mocked(saveTrack)).toHaveBeenCalled();
+  });
+
   it('re-anchors and bumps the epoch when capture resumes after a pause', async () => {
     manager = await startLive(offscreen);
     await activateWithRealVideo(manager);
@@ -206,7 +303,7 @@ describe('session timeline wiring', () => {
     expect(manager.debugSnapshot()?.stats.staleSegmentCount).toBe(1);
   });
 
-  it('keeps live subtitles for a session without a timeline (no mediaKey)', async () => {
+  it('self-heals the anchor for a live session started without a mediaKey', async () => {
     manager = await startLive(offscreen, undefined);
     manager.handleContentMessage({ type: 'content.ready', video: ZERO }, SENDER);
     await flush();

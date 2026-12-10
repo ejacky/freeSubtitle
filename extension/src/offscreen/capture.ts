@@ -211,11 +211,13 @@ export class TabAudioCapture {
   }
 
   resume(epoch: number): void {
-    if (!this.active || !this.paused) return;
-    try { this.vad?.flush(); } catch { /* ignore */ }
+    // Always resync: the service worker re-anchors and bumps the epoch on every
+    // capture.resume it sends, so the VAD clock must restart to match. A lost
+    // capture.pause lands here too; dropping one partial utterance is better
+    // than keeping a stale epoch and silently discarding every later segment.
+    if (!this.active) return;
     this.paused = false;
     this.epoch = epoch;
-    this.vad?.reset();
     if (this.vadConfig) {
       this.vad = new VadSegmenter(this.vadConfig, (segment) => {
         const wav = encodeWav(segment.samples);
