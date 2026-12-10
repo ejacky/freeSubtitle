@@ -211,6 +211,7 @@ function cloneRecord(record: TrackRecord): TrackRecord {
     ...record,
     cues: record.cues.map((cue) => ({ ...cue })),
     processedChunks: [...record.processedChunks],
+    gaps: (record.gaps ?? []).map((gap) => ({ ...gap })),
   };
 }
 

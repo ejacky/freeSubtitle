@@ -26,6 +26,7 @@ import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { REALTIME_ASR_PROFILE } from '../lib/asr/realtime';
 import { TIMELINE_VERSION } from '../lib/capture-session';
 import { trackWriters } from '../lib/track-writer-registry';
+import { clearBacklog } from '../lib/backlog-store';
 
 const offscreen = new OffscreenManager();
 const sessions = new SessionManager(offscreen);
@@ -144,6 +145,7 @@ async function handleMessage(
       trackWriters.bumpClearGeneration();
       await clearCache();
       await clearTracks();
+      await clearBacklog();
       return { ok: true };
     case 'track.lookup': {
       const settings = await getSettings(true);
@@ -185,6 +187,7 @@ async function handleMessage(
       trackWriters.bumpClearGeneration(message.mediaKey);
       if (message.mediaKey) await deleteTrack(message.mediaKey);
       else await clearTracks();
+      await clearBacklog(message.mediaKey);
       return { ok: true };
     }
     case 'playback.continue':

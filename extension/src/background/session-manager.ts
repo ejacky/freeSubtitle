@@ -19,6 +19,7 @@ import type { OffscreenManager } from './offscreen-manager';
 import { getTrack, summary } from '../lib/track-store';
 import { trackWriters } from '../lib/track-writer-registry';
 import { LivePipeline, type PipelineTask } from '../lib/live-pipeline';
+import { saveSegment, saveTranslation } from '../lib/backlog-store';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
 import { selectFrame } from '../lib/frame-selection';
@@ -360,6 +361,19 @@ export class SessionManager {
     const pending = session.pipeline.pendingTasks();
     if (pending.length > 0) {
       log('info', 'session.pending_segments', { count: pending.length });
+      for (const task of pending) this.persistSegment(session, task);
+    }
+    for (const cue of session.track?.cues ?? []) {
+      if (cue.status !== 'ok' && cue.zh.trim() === '') {
+        this.persistTranslation(
+          session,
+          cue.id,
+          cue.src,
+          cue.start,
+          cue.end,
+          cue.status === 'failed' ? 'failed' : 'pending',
+        );
+      }
     }
     session.pipeline.close();
     await this.writer.flushNow(session.mediaKey);
@@ -504,10 +518,11 @@ export class SessionManager {
       session.track.duration = video.duration || session.track.duration;
       session.track.pageUrl = session.topPageUrl ?? video.pageUrl ?? session.track.pageUrl;
       session.track.title = video.title ?? session.track.title;
-      if (video.ended && session.track.cues.length > 0) {
-        session.track.status = 'complete';
-        this.writer.markDirty(session.track);
-        void this.writer.flushNow(session.mediaKey);
+      if (video.ended) {
+        // Persist "played to the end" so a later pass can mark the track
+        // complete even after this session is gone.
+        session.track.endedAt = session.track.endedAt ?? Date.now();
+        this.maybeComplete(session);
       }
     }
     // The content script also reports a ZERO placeholder for frames without a
@@ -765,6 +780,9 @@ export class SessionManager {
       onSpill: (task) => log('warn', 'pipeline.spill_asr', { seq: task.seq, start: task.start }),
       onTranslateSpill: (task, text) =>
         log('warn', 'pipeline.spill_translate', { seq: task.seq, chars: text.length }),
+      onAsrFailure: (task) => this.persistSegment(session, task),
+      onTranslateFailure: (task, text) =>
+        this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end),
     });
   }
 
@@ -799,12 +817,65 @@ export class SessionManager {
     }
     session.stats.translatedCues++;
     session.state = status === 'failed' ? 'degraded' : 'running';
+    if (status === 'failed') {
+      this.persistTranslation(session, id, text, task.start, task.end);
+    } else {
+      this.maybeComplete(session);
+    }
     // Source-only lines are not wanted; a failed translation stays in the cue
     // (for the backfill to retry) but is not pushed to the overlay.
     if (status === 'ok' && zh.trim() !== '') {
       this.upsertLive(session, { id, source: text, zh, t0: task.t0, t1: task.t1, status });
       this.sendLive(session);
     }
+  }
+
+  /** Stores a segment for the background recognizer (only when a track exists). */
+  private persistSegment(session: Session, task: PipelineTask): void {
+    if (!session.mediaKey || !session.track || !task.persist) return;
+    void saveSegment({
+      id: `${task.start.toFixed(2)}-${task.end.toFixed(2)}`,
+      mediaKey: session.mediaKey,
+      timelineVersion: TIMELINE_VERSION,
+      start: task.start,
+      end: task.end,
+      t0: task.t0,
+      t1: task.t1,
+      wav: task.wav,
+      attempts: 0,
+      createdAt: Date.now(),
+    }).catch(() => undefined);
+  }
+
+  /** Queues one cue for background re-translation. */
+  private persistTranslation(
+    session: Session,
+    cueId: string,
+    text: string,
+    start: number,
+    end: number,
+    state: 'pending' | 'failed' = 'pending',
+  ): void {
+    if (!session.mediaKey || !session.track) return;
+    void saveTranslation({
+      cueId,
+      mediaKey: session.mediaKey,
+      text,
+      start,
+      end,
+      state,
+      attempts: 0,
+      nextAttemptAt: 0,
+      createdAt: Date.now(),
+    }).catch(() => undefined);
+  }
+
+  private maybeComplete(session: Session): void {
+    const track = session.track;
+    if (!track || !track.endedAt || track.status === 'complete' || track.cues.length === 0) return;
+    track.status = 'complete';
+    this.writer.markDirty(track);
+    void this.writer.flushNow(session.mediaKey);
   }
 
   private upsertLive(session: Session, line: LiveLine): void {

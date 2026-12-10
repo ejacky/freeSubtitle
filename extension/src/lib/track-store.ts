@@ -57,6 +57,7 @@ function done(tx: IDBTransaction): Promise<void> {
 function normalize(record: TrackRecord): TrackRecord {
   record.cues = Array.isArray(record.cues) ? record.cues : [];
   record.processedChunks = Array.isArray(record.processedChunks) ? record.processedChunks : [];
+  record.gaps = Array.isArray(record.gaps) ? record.gaps : [];
   if (record.status !== 'complete' && record.status !== 'partial') record.status = 'partial';
   return record;
 }
@@ -171,6 +172,7 @@ export function summary(record: TrackRecord | null): TrackSummary {
     progress: trackProgress(record.cues, record.duration),
     usable: usableProgress(record.cues, record.duration),
     status: record.status,
+    gaps: record.gaps?.length ?? 0,
     updatedAt: record.updatedAt,
   };
 }

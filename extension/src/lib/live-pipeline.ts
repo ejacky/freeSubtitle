@@ -31,6 +31,10 @@ export interface PipelineHooks {
   onSpill?(task: PipelineTask): void;
   /** Translation queue overflow: the caller should persist (task, text). */
   onTranslateSpill?(task: PipelineTask, text: string): void;
+  /** ASR failed for this task (provider error / empty): persist for backfill. */
+  onAsrFailure?(task: PipelineTask): void;
+  /** Translation failed or timed out: persist the text for backfill. */
+  onTranslateFailure?(task: PipelineTask, text: string): void;
 }
 
 export interface PipelineLimits {
@@ -196,9 +200,11 @@ export class LivePipeline {
         }
       } else if (!text) {
         this.dropped++;
+        if (task.generation >= this.cutoffGeneration) this.hooks.onAsrFailure?.(task);
       }
     } catch {
       this.dropped++;
+      if (task.generation >= this.cutoffGeneration) this.hooks.onAsrFailure?.(task);
     } finally {
       this.asrInFlight--;
       if (this.currentAsr === task) this.currentAsr = undefined;
@@ -223,9 +229,11 @@ export class LivePipeline {
       if (task.generation >= this.cutoffGeneration && hit) {
         this.hooks.onTranslated(task, text, hit.zh, hit.status);
       } else {
+        if (task.generation >= this.cutoffGeneration) this.hooks.onTranslateFailure?.(task, text);
         this.dropped++;
       }
     } catch {
+      if (task.generation >= this.cutoffGeneration) this.hooks.onTranslateFailure?.(task, text);
       this.dropped++;
     } finally {
       this.translateInFlight--;

@@ -74,6 +74,10 @@ export interface TrackRecord {
   cues: TrackCue[];
   processedChunks: number[];
   status: 'partial' | 'complete';
+  /** Video reached its end during this recording; persisted so a later pass can complete it. */
+  endedAt?: number;
+  /** Ranges lost because the backlog budget was exceeded; filled by a later pass. */
+  gaps?: Array<{ start: number; end: number }>;
   createdAt: number;
   updatedAt: number;
 }
@@ -86,6 +90,7 @@ export interface TrackSummary {
   progress?: number;
   usable?: number;
   status?: TrackRecord['status'];
+  gaps?: number;
   updatedAt?: number;
 }
 
