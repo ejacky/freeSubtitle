@@ -84,6 +84,7 @@
 - [ ] track.status complete 只在视频 ended 后
 - [ ] complete 但 usable <100% 可解释
 - [ ] 清空缓存后重新实时
+- [ ] 无时间轴的会话（content 选不中 video 的 fallback）只出实时字幕，诊断页不产生新 track
 
 ## seek / 时间轴
 

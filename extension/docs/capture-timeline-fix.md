@@ -58,8 +58,10 @@ end: number;
 第一版实现被两位审核代理发现一处回归，已修：
 
 - **占位帧被当成 0 秒视频**：content 在本帧没有 `<video>` 时会发 `ZERO`（`area`、`duration`、`currentTime` 全为 0）。第一版只校验 `currentTime >= 0`，「0 是合法锚点」使它直接把整场锚定到 0，fallback 之后出现的真实视频也纠正不回来。现在 `updateFrame` 用 `canAnchorFromVideo()` 过滤，占位帧只更新帧信息、不参与锚定也不置 `timeKnown`。
+- **过滤占位帧后，popup 启动的 fallback 会话曾整场静音**：popup 只要找到视频就带 `mediaKey`，但 content 可能始终选不中那个 video（probe 阈值 40×30 与 registry 阈值 80×45 不同）。这类会话没有 `content.time`，原先靠 `ZERO` 锚 0 才出字幕。现在按「是否知道视频时间」判定：未锚定且 `timeKnown=false` 时按 0 起算并接受该段，同时标记 `persist=false`，只显示实时字幕、不写 TrackStore，避免 0 基准时间污染第二遍缓存。
+- `capture.resume` 的 offscreen 侧不再因「未处于 paused」提前返回：后台每次恢复都会递增 epoch 并重锚，VAD 时钟必须同步重启；丢一次 `capture.pause` 的代价是丢弃一段未完成的语音，而不是永久 epoch 失步、整场丢段。
 - 顺带清理：删除从未被调用的 `shouldAnchorFrame`（其语义与生产实现相反）、删除只写不读的 `AsrItem.anchor`、补 `OffscreenDebug.epoch`。
-- 新增 `tests/session-timeline.test.ts`：这是仓库第一个 `SessionManager` 接线用例，覆盖「占位帧不锚定」「首个真实视频锚定」「暂停恢复重锚 + epoch++」「旧 epoch 段被丢弃」「无 mediaKey 会话仍出字幕」。删除 `beginResume`、把锚定判空改回 falsy、或让占位帧参与锚定，任一改动都会让它变红。
+- 新增 `tests/session-timeline.test.ts`：仓库第一个 `SessionManager` 接线用例，覆盖「当前帧的占位帧不锚定」「首个真实视频锚定且之后的占位帧不覆盖」「暂停恢复重锚 + epoch++」「旧 epoch 段被丢弃」「无时间轴会话接受但写不进缓存」。变异验证：去掉 `canAnchorFromVideo` 的占位帧判据、删掉 `beginResume` 的锚点赋值、或让无时间轴的段照常落缓存，都会有用例变红。
 
 ## 4. capture epoch
 
@@ -169,6 +171,8 @@ Debug 页面展示 anchor/timeKnown/captureEpoch 与上述计数。
 ## 13. 复审未做的后续项
 
 - `capture.resume` 若在断连窗口丢失，background 会认为已恢复而 offscreen 永久 paused：需要 ACK 超时重发，属可靠性改造，单独立项；
+- 「初始锚点早于音频时钟零点」：`updateFrame` 在 overlay 激活时用当时的 `video.currentTime` 建锚，而 VAD 的 t0 原点是 `capture.start` 之后；两者相差一次启动延迟（粗估 50–500ms），表现为整场 cue 略微偏早。彻底修需要 `capture.started` 时向 content 请求一次新鲜 `currentTime`；
+- 同 tab 换源 / SPA 导航 / iframe 重载既不重算 `mediaKey` 也不重锚（旧问题），新视频的 cue 会写进旧 track；
 - 「epoch → anchor 映射表」重构（让暂停前已发出的旧段也能落到正确位置），当前直接丢弃；
 - iframe 重载 / 同 tab 换源后不重锚（既有问题）；
 - 恢复瞬间最多丢 250ms 音频（恢复由 `content.time` 的 250ms 上报驱动）；

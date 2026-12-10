@@ -32,7 +32,7 @@ Providers：Groq Whisper / DeepL（默认）或 OpenCode Go
 - **任意位置开始**：不 seek 0；从当前 `video.currentTime` 开始。
 - **缓存即时匹配**：开始/seek 时先把 TrackRecord 发给 content，overlay 先显示当前位置缓存 cue，再补缺失窗口。
 - **按时间区间补缺**：VAD 段映射到媒体时间；被已有缓存 cue 覆盖 ≥60% 的段跳过 ASR。
-- **capture pause reason**：`user / auto / seek / buffer` 统一决定 capture pause/resume；seek 与 capture 恢复（pause → resume）都 rebase 时间基准，恢复时同时递增 capture epoch。
+- **capture pause reason**：目前只产生 `user` / `auto`（`seek` / `buffer` 是预留值），集合为空才 resume；seek 与 capture 恢复（pause → resume）都 rebase 时间基准，恢复时同时递增 capture epoch。
 - **base64**：Chrome 扩展消息不能直接传 `ArrayBuffer`，offscreen 编码 WAV base64。
 - **日语固定**：源 `ja`，目标 `zh-CN`。
 - **缓存 key**：`mediaKey = sha256(v1|pageUrl|frameId|videoIndex|duration|normalizedSrc)`；TrackStore 在 IndexedDB。

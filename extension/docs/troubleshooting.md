@@ -79,7 +79,7 @@
 | 状态 | 含义 |
 |---|---|
 | audioLevel 有波动 | capture 链路正常，问题在 ASR/翻译 |
-| audioLevel 0，capturePaused=true | 被 user/auto/seek/buffer 暂停 |
+| audioLevel 0，capturePaused=true | 被 user/auto 暂停（seek/buffer 为预留原因） |
 | audioLevel 0，capturePaused=false | tabCapture/静音/DRM/Worklet 问题 |
 | offscreen.active=false | capture 未启动或已结束 |
 | streamActive=false | 音频轨道结束 |
@@ -101,8 +101,8 @@ capture.started
 capture.error
 capture.pause
 capture.resume
-audio.segment.received
-audio.segment.cached
+capture.stale_segment
+capture.unanchored
 ```
 
 ## 5. 一直“翻译中”
