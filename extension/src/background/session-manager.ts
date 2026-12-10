@@ -1,5 +1,4 @@
 import type {
-  AsrItem,
   LiveLine,
   SessionIntent,
   SessionView,
@@ -19,6 +18,7 @@ import { injectContent, injectFrameContent } from './inject';
 import type { OffscreenManager } from './offscreen-manager';
 import { getTrack, summary } from '../lib/track-store';
 import { trackWriters } from '../lib/track-writer-registry';
+import { LivePipeline, type PipelineTask } from '../lib/live-pipeline';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
 import { selectFrame } from '../lib/frame-selection';
@@ -61,11 +61,7 @@ interface Session {
   audioTimer?: ReturnType<typeof setTimeout>;
   noAudioTimer?: ReturnType<typeof setTimeout>;
   fallbackTimer?: ReturnType<typeof setTimeout>;
-  asrQueue: AsrItem[];
-  asrInFlight: number;
-  inFlightAsr?: AsrItem;
-  asrSeq: number;
-  asrProcessing: boolean;
+  pipeline: LivePipeline;
   liveLines: LiveLine[];
   lastAsrText: string;
   lastContext: string[];
@@ -93,7 +89,8 @@ interface Session {
   lastSegmentAt?: number;
 }
 
-const MAX_ASR_QUEUE = 32;
+/** Live translations are best-effort: a slow provider must not stall the queue. */
+const LIVE_TRANSLATE_TIMEOUT_MS = 5_000;
 
 export class SessionManager {
   private session: Session | null = null;
@@ -155,10 +152,7 @@ export class SessionManager {
       audioLevel: 0,
       lastAudibleAt: startedAt,
       noAudioNotified: false,
-      asrQueue: [],
-      asrInFlight: 0,
-      asrSeq: 0,
-      asrProcessing: false,
+      pipeline: null as unknown as LivePipeline,
       liveLines: [],
       lastAsrText: '',
       lastContext: [],
@@ -190,6 +184,7 @@ export class SessionManager {
       audioLevelHistory: [],
     };
     this.session = session;
+    session.pipeline = this.createPipeline(session);
 
     if (mediaKey) {
       const providerModel = settings.providers.translation.find(
@@ -347,9 +342,7 @@ export class SessionManager {
     if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
     if (session.capturePauseTimer) clearTimeout(session.capturePauseTimer);
     session.pauseReasons.clear();
-    session.asrQueue.forEach((item) => item.controller.abort());
-    session.inFlightAsr?.controller.abort();
-    session.asrQueue = [];
+    session.pipeline.close();
     session.service.stop();
     this.offscreen.post({ type: 'capture.stop' });
     await this.send(session, { type: 'session.stopped' }).catch(() => undefined);
@@ -401,8 +394,9 @@ export class SessionManager {
       detail: session.detail,
       audioActive: session.audioActive,
       audioLevel: session.audioLevel,
-      asrQueue: session.asrQueue.length,
-      asrInFlight: session.asrInFlight,
+      asrQueue: session.pipeline.stats().asrQueue,
+      asrInFlight: session.pipeline.stats().asrInFlight,
+      translateQueue: session.pipeline.stats().translateQueue,
       autoPaused: session.autoPaused,
       userPaused: session.userPaused,
       captureStartVideoTime: session.captureStartVideoTime,
@@ -676,103 +670,102 @@ export class SessionManager {
     if (persist && this.cachedCovers(session, window.start, window.end)) return;
 
     const wav = base64ToArrayBuffer(event.wavBase64);
-    session.asrQueue.push({
+    session.pipeline.push({
       seq: event.seq,
       wav,
       t0: event.t0,
       t1: event.t1,
       generation: event.generation,
-      controller: new AbortController(),
+      epoch: event.epoch,
       start: window.start,
       end: window.end,
       persist,
     });
-    if (session.asrQueue.length > MAX_ASR_QUEUE) {
-      session.state = 'degraded';
-      this.setDetail(session, '识别速度跟不上，字幕可能落后');
-    }
-    void this.processAsr(session);
   }
 
-  private async processAsr(session: Session): Promise<void> {
-    if (session.asrProcessing) return;
-    session.asrProcessing = true;
-    try {
-      while (
-        this.session === session &&
-        session.asrQueue.length > 0 &&
-        session.asrInFlight < 1
-      ) {
-        const item = session.asrQueue.shift()!;
-        session.asrInFlight++;
-        session.inFlightAsr = item;
-        void this.transcribeOne(session, item).finally(() => {
-          session.asrInFlight--;
-          if (session.inFlightAsr === item) session.inFlightAsr = undefined;
-          if (this.session === session) void this.processAsr(session);
-        });
-      }
-    } finally {
-      session.asrProcessing = false;
-    }
-  }
-
-  private async transcribeOne(session: Session, item: AsrItem): Promise<void> {
-    const prompt = truncateToApproxTokens(
-      session.lastContext.at(-1) ?? '',
-      REALTIME_PROMPT_CHARS,
-    );
-    const result = await session.service.transcribe(item.wav, {
-      language: 'ja',
-      prompt,
-      signal: item.controller.signal,
+  /**
+   * Recognition and translation run in two independent workers: a slow
+   * translation never delays the next ASR call.
+   */
+  private createPipeline(session: Session): LivePipeline {
+    return new LivePipeline({
+      transcribe: async (task) => {
+        const prompt = truncateToApproxTokens(
+          session.lastContext.at(-1) ?? '',
+          REALTIME_PROMPT_CHARS,
+        );
+        const result = await session.service.transcribe(task.wav, { language: 'ja', prompt });
+        if (this.session !== session || task.generation !== session.generation) return null;
+        if (!result) {
+          session.state = 'degraded';
+          this.setDetail(session, '语音识别不可用，请检查 Groq Key 与网络');
+          return null;
+        }
+        const text = normalizeWhitespace(result.text);
+        if (!text || isNoSpeech(text)) return null;
+        const deduped = dedupeOverlap(session.lastAsrText, text);
+        if (!deduped) return null;
+        session.lastAsrText = text;
+        session.lastContext = [deduped];
+        return deduped;
+      },
+      onText: (task, text) => this.handleAsrText(session, task, text),
+      translate: async (_task, text) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), LIVE_TRANSLATE_TIMEOUT_MS);
+        try {
+          const hit = await session.service.translateText(text, [], {
+            signal: controller.signal,
+            timeoutMs: LIVE_TRANSLATE_TIMEOUT_MS,
+          });
+          return { zh: hit.zh, status: hit.status === 'failed' ? 'failed' : 'ok' };
+        } catch {
+          return { zh: '', status: 'failed' as const };
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+      onTranslated: (task, text, zh, status) =>
+        this.handleTranslated(session, task, text, zh, status),
+      onSpill: (task) => log('warn', 'pipeline.spill_asr', { seq: task.seq, start: task.start }),
+      onTranslateSpill: (task, text) =>
+        log('warn', 'pipeline.spill_translate', { seq: task.seq, chars: text.length }),
     });
-    if (this.session !== session || item.generation !== session.generation) return;
-    if (!result) {
-      session.state = 'degraded';
-      this.setDetail(session, '语音识别不可用，请检查 Groq Key 与网络');
-      return;
-    }
-    const text = normalizeWhitespace(result.text);
-    if (!text || isNoSpeech(text)) return;
-    const deduped = dedupeOverlap(session.lastAsrText, text);
-    if (!deduped) return;
-    session.lastAsrText = text;
-    session.lastContext = [deduped];
+  }
 
-    const id = `live-${item.seq}`;
-    const start = item.start;
-    const end = item.end;
-    const pending: LiveLine = { id, source: deduped, zh: '', t0: item.t0, t1: item.t1, status: 'pending' };
-    this.upsertLive(session, pending);
-    if (session.track && item.persist) {
-      const cue: TrackCue = { id, start, end, src: deduped, zh: '', status: 'pending' };
+  private handleAsrText(session: Session, task: PipelineTask, text: string): void {
+    if (this.session !== session) return;
+    session.stats.asrSegments++;
+    if (session.track && task.persist) {
+      const cue: TrackCue = {
+        id: cueIdFor(session.mediaKey, task.start, task.end),
+        start: task.start,
+        end: task.end,
+        src: text,
+        zh: '',
+        status: 'pending',
+      };
       this.writer.appendCue(session.track, cue);
     }
-    session.stats.asrSegments++;
-    this.sendLive(session);
+    // No source-only live line: the live overlay only shows Chinese.
+  }
 
-    const startedAt = Date.now();
-    try {
-      const hit = await session.service.translateText(deduped, []);
-      if (this.session !== session || item.generation !== session.generation) return;
-      const done: LiveLine = { ...pending, zh: hit.zh, status: hit.status };
-      this.upsertLive(session, done);
-      if (session.track && item.persist) {
-        this.writer.patchCue(session.track, id, { zh: hit.zh, status: hit.status });
-      }
-      session.stats.lastLatencyMs = Date.now() - startedAt;
-      session.stats.translatedCues++;
-      session.state = hit.status === 'failed' ? 'degraded' : 'running';
-      this.sendLive(session);
-    } catch (err) {
-      const done: LiveLine = { ...pending, status: 'failed' };
-      this.upsertLive(session, done);
-      if (session.track && item.persist) this.writer.patchCue(session.track, id, { status: 'failed' });
-      session.state = 'degraded';
-      log('warn', 'translate.failed', { error: String(err) });
-      this.sendLive(session);
+  private handleTranslated(
+    session: Session,
+    task: PipelineTask,
+    text: string,
+    zh: string,
+    status: 'ok' | 'failed',
+  ): void {
+    if (this.session !== session || task.generation !== session.generation) return;
+    const id = cueIdFor(session.mediaKey, task.start, task.end);
+    if (session.track && task.persist) {
+      this.writer.patchCue(session.track, id, { zh, status });
     }
+    session.stats.translatedCues++;
+    session.state = status === 'failed' ? 'degraded' : 'running';
+    this.upsertLive(session, { id, source: text, zh, t0: task.t0, t1: task.t1, status });
+    this.sendLive(session);
   }
 
   private upsertLive(session: Session, line: LiveLine): void {
@@ -857,9 +850,7 @@ export class SessionManager {
       session.untimed = false;
     }
     session.generation++;
-    session.asrQueue.forEach((item) => item.controller.abort());
-    session.inFlightAsr?.controller.abort();
-    session.asrQueue = [];
+    session.pipeline.abortGeneration(session.generation);
     this.offscreen.post({ type: 'capture.generation', generation: session.generation });
     void this.send(session, { type: 'subtitles.clear' }).catch(() => undefined);
     void this.sendTrack(session);
@@ -925,7 +916,8 @@ export class SessionManager {
       session.lagSince = 0;
       return;
     }
-    if (session.asrQueue.length === 0 && session.asrInFlight === 0 && !session.asrProcessing) {
+    const asr = session.pipeline.stats();
+    if (asr.asrQueue === 0 && asr.asrInFlight === 0) {
       session.lagSince = 0;
       return;
     }
@@ -1038,4 +1030,14 @@ function markUntimed(session: Session, reason: string): void {
   if (session.untimed) return;
   session.untimed = true;
   log('warn', 'capture.untimed', { reason, at: session.currentTime });
+}
+
+/**
+ * Stable cue id: the same video seconds always map to the same cue across
+ * sessions, so a re-capture can never silently overwrite a translated cue with
+ * a different time window.
+ */
+function cueIdFor(mediaKey: string | undefined, start: number, end: number): string {
+  const key = (mediaKey ?? 'untimed').slice(-10);
+  return `${key}:${start.toFixed(2)}-${end.toFixed(2)}`;
 }

@@ -130,18 +130,26 @@ export class TranslationService {
   /* Translation                                                        */
   /* ------------------------------------------------------------------ */
 
-  async translateText(text: string, context: string[]): Promise<TranslatedResult> {
+  async translateText(
+    text: string,
+    context: string[],
+    opts?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<TranslatedResult> {
     const cached = await this.cached(text, context);
     if (cached) return { zh: cached.zh, provider: cached.provider, status: 'ok' };
 
     // Live segments must have unique ids; otherwise one policy refusal would
     // put the provider in the per-cue blocked set for every future live line.
     const id = `live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const one = await this.translateOne({ id, start: 0, end: 0, text }, context);
+    const one = await this.translateOne({ id, start: 0, end: 0, text }, context, opts);
     return one ?? { zh: '', status: 'failed' };
   }
 
-  private async translateOne(cue: Cue, context: string[]): Promise<TranslatedResult | null> {
+  private async translateOne(
+    cue: Cue,
+    context: string[],
+    opts?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<TranslatedResult | null> {
     const cached = await this.cached(cue.text, context);
     if (cached) return { zh: cached.zh, provider: cached.provider, status: 'ok' };
 
@@ -158,6 +166,8 @@ export class TranslationService {
           const { text, usage } = await this.callChat(build, messages, 1200, {
             sourceText: cue.text,
             context,
+            signal: opts?.signal,
+            timeoutMs: opts?.timeoutMs,
           });
           this.addUsage(usage, Date.now() - startedAt);
           const cleaned = stripThinkBlocks(text);
@@ -242,17 +252,24 @@ export class TranslationService {
     build: ProviderBuild<ChatProvider>,
     messages: ChatMessage[],
     maxTokens: number,
-    extra?: { sourceText?: string; context?: string[] },
+    extra?: {
+      sourceText?: string;
+      context?: string[];
+      signal?: AbortSignal;
+      timeoutMs?: number;
+    },
   ): Promise<{ text: string; usage?: ChatUsage; meta: ChatMeta }> {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
       const timeout = setTimeout(
         () => controller.abort(),
-        this.settings.providers.timeoutMs,
+        extra?.timeoutMs ?? this.settings.providers.timeoutMs,
       );
       const onSessionAbort = () => controller.abort();
       this.sessionAbort.signal.addEventListener('abort', onSessionAbort, { once: true });
+      const onCallerAbort = () => controller.abort();
+      extra?.signal?.addEventListener('abort', onCallerAbort, { once: true });
       try {
         const result = await collectChat(build.provider, {
           messages,
@@ -301,6 +318,7 @@ export class TranslationService {
       } finally {
         clearTimeout(timeout);
         this.sessionAbort.signal.removeEventListener('abort', onSessionAbort);
+        extra?.signal?.removeEventListener('abort', onCallerAbort);
       }
     }
     throw lastError;
