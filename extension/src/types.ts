@@ -113,6 +113,7 @@ export interface SessionStats {
   unanchoredCount: number;
   staleSegmentCount: number;
   selfHealedCount: number;
+  untimedCount: number;
 }
 
 export interface ProviderRuntimeStatus {

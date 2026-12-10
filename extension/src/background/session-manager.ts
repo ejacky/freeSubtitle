@@ -73,6 +73,10 @@ interface Session {
   stats: SessionView['stats'] & {};
   captureStartVideoTime: number;
   timeKnown: boolean;
+  /** The audio clock has started; anchoring must not use a later video sample. */
+  captureStarted: boolean;
+  /** A segment already ran on a 0-based clock; never anchor from a late sample. */
+  untimed: boolean;
   captureEpoch: number;
   pauseReasons: Set<'user' | 'auto' | 'seek' | 'buffer'>;
   capturePaused: boolean;
@@ -165,9 +169,12 @@ export class SessionManager {
         unanchoredCount: 0,
         staleSegmentCount: 0,
         selfHealedCount: 0,
+        untimedCount: 0,
       },
       captureStartVideoTime: CAPTURE_UNANCHORED,
       timeKnown: false,
+      captureStarted: false,
+      untimed: false,
       captureEpoch: 0,
       pauseReasons: new Set(),
       capturePaused: false,
@@ -394,6 +401,7 @@ export class SessionManager {
       userPaused: session.userPaused,
       captureStartVideoTime: session.captureStartVideoTime,
       timeKnown: session.timeKnown,
+      untimed: session.untimed,
       captureEpoch: session.captureEpoch,
       capturePaused: session.capturePaused,
       pauseReasons: [...session.pauseReasons],
@@ -473,14 +481,19 @@ export class SessionManager {
       }
     }
     // The content script also reports a ZERO placeholder for frames without a
-    // <video>; only a real, active-frame video may establish the anchor.
+    // <video>; only a real, active-frame video may establish the anchor, and
+    // only before the audio clock starts. After that the anchor must come from
+    // the segment end (see handleAudioSegment), otherwise a video that appears
+    // late would shift the whole session by the elapsed delta.
     if (session.intent === 'live' && canAnchorFromVideo(session.activeFrameId, frameId, video)) {
       session.timeKnown = true;
-      session.captureStartVideoTime = anchorCaptureTime(
-        session.captureStartVideoTime,
-        video.currentTime,
-        true,
-      );
+      if (!session.captureStarted) {
+        session.captureStartVideoTime = anchorCaptureTime(
+          session.captureStartVideoTime,
+          video.currentTime,
+          true,
+        );
+      }
     }
   }
 
@@ -549,11 +562,16 @@ export class SessionManager {
       case 'capture.started':
         session.state = 'running';
         session.captureEpoch = Math.max(session.captureEpoch, event.epoch);
-        session.captureStartVideoTime = anchorCaptureTime(
-          session.captureStartVideoTime,
-          session.currentTime,
-          session.timeKnown,
-        );
+        session.captureStarted = true;
+        if (!session.untimed) {
+          // Anchor at the clock origin; a reconnect re-sends capture.started,
+          // and by then the anchor must not be re-sampled from a late video.
+          session.captureStartVideoTime = anchorCaptureTime(
+            session.captureStartVideoTime,
+            session.currentTime,
+            session.timeKnown,
+          );
+        }
         this.setBadge('ON');
         this.setDetail(session, '音频识别中…');
         break;
@@ -607,32 +625,45 @@ export class SessionManager {
     }
     session.lastAudibleAt = Date.now();
     session.lastSegmentAt = Date.now();
-    let anchor = session.captureStartVideoTime;
-    if (!isCaptureAnchored(anchor) && session.timeKnown) {
-      anchor = computeSegmentAnchor(session.currentTime, event.t1, true);
-      if (isCaptureAnchored(anchor)) {
-        session.captureStartVideoTime = anchor;
+    if (!isCaptureAnchored(session.captureStartVideoTime) && session.timeKnown) {
+      // The audio clock is already running, so the anchor must come from the
+      // segment end (currentTime - t1) rather than from a late video sample.
+      const healed = computeSegmentAnchor(session.currentTime, event.t1, true);
+      if (isCaptureAnchored(healed)) {
+        session.captureStartVideoTime = healed;
+        session.untimed = false;
         session.stats.selfHealedCount++;
         log('info', 'capture.self_healed', {
           currentTime: session.currentTime,
           t1: event.t1,
-          anchor,
+          anchor: healed,
         });
+      } else {
+        // currentTime < t1 means the video restarted after capture began; its
+        // timeline cannot be aligned with this audio clock.
+        markUntimed(session, 'no_alignment');
       }
     }
-    // No video time has ever been reported (popup started on a player the
-    // content script cannot see, or no <video> at all). There is no timeline to
-    // map onto, so fall back to a 0-based clock and keep these cues out of the
-    // track store: they would poison the cache for the next playback.
+    let anchor = session.captureStartVideoTime;
     let persist = true;
-    if (!isCaptureAnchored(anchor) && !session.timeKnown) {
-      anchor = 0;
-      persist = false;
-    }
     if (!isCaptureAnchored(anchor)) {
-      session.stats.unanchoredCount++;
-      log('warn', 'capture.unanchored', { t0: event.t0, t1: event.t1, generation: event.generation });
-      return;
+      if (session.untimed || !session.timeKnown) {
+        // No timeline at all (popup started on a player the content script
+        // cannot see, no <video>, or an unalignable late video): show live
+        // subtitles on a 0-based clock and keep them out of the track store.
+        markUntimed(session, !session.timeKnown ? 'no_video_time' : 'untimed');
+        session.stats.untimedCount++;
+        anchor = 0;
+        persist = false;
+      } else {
+        session.stats.unanchoredCount++;
+        log('warn', 'capture.unanchored', {
+          t0: event.t0,
+          t1: event.t1,
+          generation: event.generation,
+        });
+        return;
+      }
     }
     const window = computeSegmentWindow(anchor, event.t0, event.t1);
     if (!window) return;
@@ -815,6 +846,9 @@ export class SessionManager {
       session.lastTime = newTime;
       session.captureStartVideoTime = newTime;
       session.timeKnown = true;
+      // The seek re-anchors against a freshly reset VAD clock, so the session
+      // has a real timeline again.
+      session.untimed = false;
     }
     session.generation++;
     session.asrQueue.forEach((item) => item.controller.abort());
@@ -860,6 +894,7 @@ export class SessionManager {
     const next = computeBeginResume(session.captureEpoch, session.timeKnown, session.currentTime);
     session.captureEpoch = next.epoch;
     session.captureStartVideoTime = next.anchor;
+    if (isCaptureAnchored(next.anchor)) session.untimed = false;
     session.capturePaused = false;
     this.offscreen.post({ type: 'capture.resume', epoch: next.epoch });
     log('info', 'capture.resume', {
@@ -986,4 +1021,15 @@ function sessionProviders(settings: Settings, secrets: Secrets) {
   } catch {
     return [];
   }
+}
+
+/**
+ * Switches the session to a live-only timeline: no anchor, no track writes.
+ * Logged once so the diagnosis page can separate "untimed but working" from
+ * "no audio segments at all".
+ */
+function markUntimed(session: Session, reason: string): void {
+  if (session.untimed) return;
+  session.untimed = true;
+  log('warn', 'capture.untimed', { reason, at: session.currentTime });
 }

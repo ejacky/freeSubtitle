@@ -137,6 +137,7 @@ export interface SessionDebug {
   userPaused?: boolean;
   captureStartVideoTime?: number;
   timeKnown?: boolean;
+  untimed?: boolean;
   captureEpoch?: number;
   capturePaused?: boolean;
   pauseReasons?: string[];

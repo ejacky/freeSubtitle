@@ -4,8 +4,8 @@ import { SessionManager } from '../src/background/session-manager';
 import { CAPTURE_UNANCHORED } from '../src/lib/capture-clock';
 import type { OffscreenEvent } from '../src/lib/messaging/protocol';
 import { DEFAULT_SETTINGS } from '../src/lib/settings/defaults';
-import { saveTrack } from '../src/lib/track-store';
-import type { VideoInfo } from '../src/types';
+import { getTrack, saveTrack } from '../src/lib/track-store';
+import type { TrackRecord, VideoInfo } from '../src/types';
 
 vi.mock('../src/background/inject', () => ({
   injectContent: vi.fn(async () => undefined),
@@ -154,6 +154,7 @@ describe('session timeline wiring', () => {
     // Only timer APIs; leave Date/setImmediate real so async plumbing settles.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     installChromeStub();
+    vi.mocked(getTrack).mockResolvedValue(null);
     offscreen = new FakeOffscreen();
   });
 
@@ -215,6 +216,8 @@ describe('session timeline wiring', () => {
     // <video>: no content.time at all, so no anchor and no timeKnown.
     manager = await startLive(offscreen);
     vi.mocked(saveTrack).mockClear();
+    offscreen.emit({ type: 'capture.started', tabId: 1, epoch: 1 });
+    await flush();
     offscreen.emit({
       type: 'audio.segment',
       tabId: 1,
@@ -226,12 +229,18 @@ describe('session timeline wiring', () => {
       generation: 0,
       epoch: 1,
     });
-    const stats = manager.debugSnapshot()!.stats;
-    expect(stats.unanchoredCount).toBe(0);
-    expect(stats.staleSegmentCount).toBe(0);
     // Let ASR/translation finish so any cue would have been appended and the
     // writer's debounce timer scheduled.
     await flush();
+    const stats = manager.debugSnapshot()!.stats;
+    // Positive assertion: the segment really ran through ASR, it was not
+    // silently dropped (that would also leave the counters at 0).
+    expect(stats.asrSegments).toBe(1);
+    expect(stats.translatedCues).toBe(1);
+    expect(stats.unanchoredCount).toBe(0);
+    expect(stats.staleSegmentCount).toBe(0);
+    expect(stats.untimedCount).toBe(1);
+    expect(manager.debugSnapshot()?.untimed).toBe(true);
     // Past the track writer's 800 ms debounce: the cue has no real video time,
     // so nothing may be persisted.
     vi.advanceTimersByTime(1000);
@@ -257,7 +266,145 @@ describe('session timeline wiring', () => {
     await flush();
     vi.advanceTimersByTime(1000);
     await flush();
-    expect(vi.mocked(saveTrack)).toHaveBeenCalled();
+    const calls = vi.mocked(saveTrack).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    const record = calls.at(-1)![0] as TrackRecord;
+    const cue = record.cues.find((entry) => entry.src === 'テスト');
+    expect(cue).toBeDefined();
+    expect(cue!.start).toBeCloseTo(12.5, 5);
+    expect(cue!.end).toBeCloseTo(13.5, 5);
+    expect(cue!.zh).toBe('测试');
+    expect(cue!.status).toBe('ok');
+  });
+
+  it('self-heals instead of anchoring on a late video sample after running untimed', async () => {
+    manager = await startLive(offscreen);
+    // The audio clock is already running when the video finally shows up.
+    offscreen.emit({ type: 'capture.started', tabId: 1, epoch: 1 });
+    await flush();
+    // A segment ran on a 0-based clock before any video time was reported.
+    offscreen.emit({
+      type: 'audio.segment',
+      tabId: 1,
+      seq: 1,
+      wavBase64: '',
+      t0: 0,
+      t1: 1,
+      rms: 0.1,
+      generation: 0,
+      epoch: 1,
+    });
+    await flush();
+    expect(manager.debugSnapshot()?.captureStartVideoTime).toBe(CAPTURE_UNANCHORED);
+
+    // The video shows up much later (e.g. a player the content script did not
+    // see at first). Anchoring from its currentTime here would shift the whole
+    // tail by the elapsed delta.
+    const late: VideoInfo = { ...REAL, currentTime: 300 };
+    manager.handleContentMessage({ type: 'content.ready', video: late }, SENDER);
+    await flush();
+    manager.handleContentMessage({ type: 'content.video', video: late }, SENDER);
+    await flush();
+    expect(manager.debugSnapshot()?.captureStartVideoTime).toBe(CAPTURE_UNANCHORED);
+
+    manager.handleContentMessage({ type: 'content.time', currentTime: 301, paused: false, rate: 1 }, SENDER);
+    await flush();
+    offscreen.emit({
+      type: 'audio.segment',
+      tabId: 1,
+      seq: 2,
+      wavBase64: '',
+      t0: 1,
+      t1: 2,
+      rms: 0.1,
+      generation: 0,
+      epoch: 1,
+    });
+    await flush();
+    // Self-heal: anchor = currentTime - t1 = 301 - 2.
+    expect(manager.debugSnapshot()?.captureStartVideoTime).toBeCloseTo(299, 5);
+  });
+
+  it('downgrades to live-only when the video restarts after capture began', async () => {
+    manager = await startLive(offscreen);
+    offscreen.emit({ type: 'capture.started', tabId: 1, epoch: 1 });
+    await flush();
+
+    const restarted: VideoInfo = { ...REAL, currentTime: 0.5 };
+    manager.handleContentMessage({ type: 'content.ready', video: restarted }, SENDER);
+    await flush();
+    manager.handleContentMessage({ type: 'content.video', video: restarted }, SENDER);
+    await flush();
+    manager.handleContentMessage({ type: 'content.time', currentTime: 0.5, paused: false, rate: 1 }, SENDER);
+    await flush();
+    expect(manager.debugSnapshot()?.captureStartVideoTime).toBe(CAPTURE_UNANCHORED);
+
+    vi.mocked(saveTrack).mockClear();
+    offscreen.emit({
+      type: 'audio.segment',
+      tabId: 1,
+      seq: 1,
+      wavBase64: '',
+      t0: 20.3,
+      t1: 21.3,
+      rms: 0.1,
+      generation: 0,
+      epoch: 1,
+    });
+    await flush();
+    vi.advanceTimersByTime(1000);
+    await flush();
+
+    const snap = manager.debugSnapshot()!;
+    // currentTime - t1 < 0 means no alignment is possible; do not clamp to 0.
+    expect(snap.captureStartVideoTime).toBe(CAPTURE_UNANCHORED);
+    expect(snap.untimed).toBe(true);
+    expect(snap.stats.untimedCount).toBe(1);
+    expect(snap.stats.asrSegments).toBe(1);
+    expect(vi.mocked(saveTrack)).not.toHaveBeenCalled();
+  });
+
+  it('does not let the cache skip an untimed segment', async () => {
+    const record = {
+      version: 2,
+      asrProfile: 'test',
+      timelineVersion: 2,
+      mediaKey: 'm1',
+      pageUrl: 'https://example.test/watch',
+      title: 't',
+      duration: 600,
+      sourceLang: 'ja',
+      targetLang: 'zh-CN',
+      promptVersion: 1,
+      cues: [{ id: 'c1', start: 0, end: 1, src: '前', zh: '前', status: 'ok' }],
+      processedChunks: [],
+      status: 'partial',
+      createdAt: 0,
+      updatedAt: 0,
+    } as unknown as TrackRecord;
+    vi.mocked(getTrack).mockResolvedValueOnce(record);
+
+    manager = await startLive(offscreen);
+    offscreen.emit({ type: 'capture.started', tabId: 1, epoch: 1 });
+    await flush();
+    offscreen.emit({
+      type: 'audio.segment',
+      tabId: 1,
+      seq: 1,
+      wavBase64: '',
+      t0: 0,
+      t1: 1,
+      rms: 0.1,
+      generation: 0,
+      epoch: 1,
+    });
+    await flush();
+
+    const snap = manager.debugSnapshot()!;
+    expect(snap.untimed).toBe(true);
+    // The cached cue covers 0–1 s exactly, but persist=false must bypass the
+    // "already covered" shortcut, otherwise this segment would be dropped.
+    expect(snap.stats.asrSegments).toBe(1);
   });
 
   it('re-anchors and bumps the epoch when capture resumes after a pause', async () => {

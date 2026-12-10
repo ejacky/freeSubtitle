@@ -162,6 +162,7 @@ function renderAudio(): void {
     ${rows([
       ['anchor', s?.captureStartVideoTime ?? '—'],
       ['timeKnown', s?.timeKnown ? '是' : '否'],
+      ['untimed', s?.untimed ? '是（不写缓存）' : '否'],
       ['captureEpoch', s?.captureEpoch ?? '—'],
       ['offscreenEpoch', o?.epoch ?? '—'],
       ['capturePaused', s?.capturePaused ? '是' : '否'],

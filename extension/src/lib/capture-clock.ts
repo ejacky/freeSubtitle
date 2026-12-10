@@ -25,7 +25,10 @@ export function computeSegmentAnchor(currentTime: number, t1: number, timeKnown:
   if (!timeKnown || !Number.isFinite(currentTime) || !Number.isFinite(t1) || t1 < 0) {
     return CAPTURE_UNANCHORED;
   }
-  return Math.max(0, currentTime - t1);
+  const anchor = currentTime - t1;
+  // Negative means the video (re)started after capture began: clamping to 0
+  // would look like a valid anchor and shift every later cue by that delta.
+  return anchor < 0 ? CAPTURE_UNANCHORED : anchor;
 }
 
 export function computeSegmentWindow(anchor: number, t0: number, t1: number): SegmentWindow | null {
