@@ -1,0 +1,169 @@
+import { TranslationService } from '../lib/translate/service';
+import { loadSecrets, loadSettings } from '../lib/settings/store';
+import { getTrack } from '../lib/track-store';
+import { trackWriters } from '../lib/track-writer-registry';
+import {
+  backlogCounts,
+  deleteSegment,
+  deleteTranslation,
+  listSegments,
+  listTranslations,
+  saveTranslation,
+} from '../lib/backlog-store';
+import { PROMPT_VERSION } from '../lib/translate/prompt';
+import { REALTIME_ASR_PROFILE } from '../lib/asr/realtime';
+import { TIMELINE_VERSION } from '../lib/capture-session';
+import { log } from '../lib/log';
+
+export const BACKFILL_ALARM = 'fs-backfill';
+
+/** Module-level service so provider health/cooldown survives across ticks. */
+let service: TranslationService | null = null;
+const BACKFILL_TIMEOUT_MS = 15_000;
+
+export function refreshBackfillService(): void {
+  service = null;
+}
+
+async function getService(): Promise<TranslationService> {
+  if (!service) {
+    const settings = await loadSettings();
+    const secrets = await loadSecrets();
+    service = new TranslationService(settings, secrets, 'backfill');
+  }
+  return service;
+}
+
+async function expectedTrackParams() {
+  const settings = await loadSettings();
+  return {
+    promptVersion: PROMPT_VERSION,
+    providerModel: settings.providers.translation.find(
+      (provider) => provider.id === settings.translationProvider,
+    )?.model,
+    asrProfile: REALTIME_ASR_PROFILE,
+    timelineVersion: TIMELINE_VERSION,
+  };
+}
+
+/**
+ * One background pass: translate pending cues first (cheap, lifts coverage),
+ * then recognize at most one stored segment. Only touches keys that no live
+ * session holds, and never writes through a second writer.
+ */
+export async function runBackfillTick(budgetMs = 15_000): Promise<{ translated: number; recognized: number }> {
+  const deadline = Date.now() + budgetMs;
+  const expected = await expectedTrackParams();
+  let translated = 0;
+  let recognized = 0;
+
+  for (const job of await listTranslations(3)) {
+    if (Date.now() > deadline) break;
+    if (!trackWriters.claim(job.mediaKey, 'backfill')) continue;
+    try {
+      const track = await getTrack(job.mediaKey, expected);
+      if (!track) {
+        await deleteTranslation(job.mediaKey, job.cueId);
+        continue;
+      }
+      const cue = track.cues.find((item) => item.id === job.cueId);
+      if (!cue || cue.status === 'ok' || cue.zh.trim() !== '') {
+        await deleteTranslation(job.mediaKey, job.cueId);
+        continue;
+      }
+      const svc = await getService();
+      const hit = await svc.translateText(job.text, [], { timeoutMs: BACKFILL_TIMEOUT_MS });
+      if (hit.status === 'ok' && hit.zh.trim() !== '') {
+        trackWriters.writer.patchCue(track, job.cueId, { zh: hit.zh, status: 'ok' });
+        await trackWriters.writer.flushNow(job.mediaKey);
+        await deleteTranslation(job.mediaKey, job.cueId);
+        translated++;
+      } else {
+        await retryLater(job, 'failed');
+      }
+    } catch (err) {
+      log('warn', 'backfill.translate_failed', { mediaKey: job.mediaKey, error: String(err) });
+      await retryLater(job, job.state);
+    } finally {
+      trackWriters.release(job.mediaKey, 'backfill');
+    }
+  }
+
+  for (const job of await listSegments(1)) {
+    if (Date.now() > deadline) break;
+    if (!trackWriters.claim(job.mediaKey, 'backfill')) continue;
+    try {
+      const track = await getTrack(job.mediaKey, expected);
+      if (!track) {
+        await deleteSegment(job.mediaKey, job.id);
+        continue;
+      }
+      const svc = await getService();
+      const result = await svc.transcribe(job.wav, { language: 'ja' });
+      if (!result || !result.text.trim()) {
+        await deleteSegment(job.mediaKey, job.id);
+        continue;
+      }
+      trackWriters.writer.appendCue(track, {
+        id: `${job.start.toFixed(2)}-${job.end.toFixed(2)}`,
+        start: job.start,
+        end: job.end,
+        src: result.text.trim(),
+        zh: '',
+        status: 'pending',
+      });
+      await trackWriters.writer.flushNow(job.mediaKey);
+      await deleteSegment(job.mediaKey, job.id);
+      recognized++;
+    } catch (err) {
+      log('warn', 'backfill.asr_failed', { mediaKey: job.mediaKey, error: String(err) });
+    } finally {
+      trackWriters.release(job.mediaKey, 'backfill');
+    }
+  }
+
+  return { translated, recognized };
+}
+
+async function retryLater(
+  job: { mediaKey: string; cueId: string; text: string; start: number; end: number; attempts: number; state: 'pending' | 'failed'; createdAt: number },
+  state: 'pending' | 'failed',
+): Promise<void> {
+  const attempts = job.attempts + 1;
+  if (attempts >= 3) {
+    await deleteTranslation(job.mediaKey, job.cueId);
+    return;
+  }
+  await saveTranslation({
+    ...job,
+    state,
+    attempts,
+    nextAttemptAt: Date.now() + Math.min(60_000, 2_000 * attempts),
+  });
+}
+
+/** Creates the periodic alarm when there is work; clears it when drained. */
+export async function syncBackfillAlarm(): Promise<void> {
+  const alarms = chrome.alarms;
+  if (!alarms) return;
+  const counts = await backlogCounts();
+  const hasWork = counts.segments + counts.translations > 0;
+  const existing = await alarms.get(BACKFILL_ALARM);
+  if (hasWork && !existing) {
+    await alarms.create(BACKFILL_ALARM, { periodInMinutes: 1 });
+  } else if (!hasWork && existing) {
+    await alarms.clear(BACKFILL_ALARM);
+  }
+}
+
+export async function handleBackfillAlarm(): Promise<void> {
+  try {
+    const result = await runBackfillTick();
+    if (result.translated || result.recognized) {
+      log('info', 'backfill.tick', result);
+    }
+  } catch (err) {
+    log('warn', 'backfill.tick_failed', { error: String(err) });
+  }
+  await syncBackfillAlarm();
+}

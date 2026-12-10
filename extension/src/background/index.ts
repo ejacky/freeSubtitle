@@ -27,6 +27,12 @@ import { REALTIME_ASR_PROFILE } from '../lib/asr/realtime';
 import { TIMELINE_VERSION } from '../lib/capture-session';
 import { trackWriters } from '../lib/track-writer-registry';
 import { clearBacklog } from '../lib/backlog-store';
+import {
+  BACKFILL_ALARM,
+  handleBackfillAlarm,
+  refreshBackfillService,
+  syncBackfillAlarm,
+} from './backfill';
 
 const offscreen = new OffscreenManager();
 const sessions = new SessionManager(offscreen);
@@ -92,6 +98,7 @@ async function handleMessage(
       return { ok: true };
     case 'session.stop':
       await sessions.stop(message.tabId);
+      void syncBackfillAlarm();
       return { ok: true };
     case 'session.status':
       return sessions.view(await getSettings(), await getSecrets());
@@ -122,6 +129,7 @@ async function handleMessage(
       const restartRequired = Boolean(providerChanged && sessions.activeTabId !== undefined);
       if (restartRequired) await sessions.stop();
       sessions.applySettings(settingsCache, secretsCache);
+      refreshBackfillService();
       return { ok: true, settings: settingsCache, restartRequired };
     }
     case 'settings.reset': {
@@ -146,6 +154,7 @@ async function handleMessage(
       await clearCache();
       await clearTracks();
       await clearBacklog();
+      void syncBackfillAlarm();
       return { ok: true };
     case 'track.lookup': {
       const settings = await getSettings(true);
@@ -271,11 +280,16 @@ chrome.runtime.onInstalled.addListener(() => {
     if (!stored.settings) await saveSettings(settingsCache!);
     void chrome.action.setBadgeText({ text: '' });
     void chrome.runtime.openOptionsPage();
+    void syncBackfillAlarm();
   })();
 });
 
+chrome.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name === BACKFILL_ALARM) void handleBackfillAlarm();
+});
+
 chrome.runtime.onStartup.addListener(() => {
-  void ensureInit();
+  void ensureInit().then(() => syncBackfillAlarm());
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

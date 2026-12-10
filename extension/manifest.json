@@ -10,7 +10,8 @@
     "tabCapture",
     "offscreen",
     "storage",
-    "webNavigation"
+    "webNavigation",
+    "alarms"
   ],
   "host_permissions": [
     "https://opencode.ai/*",
