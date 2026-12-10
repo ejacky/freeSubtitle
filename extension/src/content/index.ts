@@ -78,7 +78,9 @@ function init(): void {
       overlay?.clearLive();
       overlay?.hideBuffer();
       const time = registry.video?.currentTime ?? 0;
-      if (!overlay?.hasCueAt(time)) {
+      if (registry.video?.paused) {
+        overlay?.showPausedPlaceholder('已暂停，继续播放后生成字幕');
+      } else if (!overlay?.hasCueAt(time)) {
         overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
       }
       send({ type: 'content.seek', generation, currentTime: time });
@@ -86,7 +88,10 @@ function init(): void {
     onState: (info) => {
       if (!sessionStarted) return;
       if (frameActive) send({ type: 'content.video', video: info });
-      if (overlay && registry.video?.ended) overlay.clearLive();
+      if (overlay && registry.video?.ended) {
+        overlay.clearLive();
+        overlay.clearPlaceholder();
+      }
     },
     onSourceChange: (info) => {
       if (!sessionStarted || !frameActive) return;
@@ -153,6 +158,11 @@ function init(): void {
       });
     } else {
       overlay?.activateFallback();
+      // No <video> at all (closed shadow root, site-specific player): the
+      // overlay bar is the only feedback, so still show the placeholder.
+      if (intent === 'live') {
+        overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
+      }
     }
     announce();
     sendTime();
