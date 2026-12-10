@@ -1,6 +1,6 @@
 {
   "name": "freesubtitle-extension",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "description": "Translate foreign-language web video subtitles/audio into Chinese, as an overlay.",
