@@ -259,6 +259,7 @@ export type OffscreenCommand =
     }
   | { type: 'capture.pause' }
   | { type: 'capture.resume'; epoch: number }
+  | { type: 'capture.flush' }
   | { type: 'capture.stop' }
   | { type: 'debug.status' }
   | { type: 'capture.generation'; generation: number }
@@ -269,6 +270,7 @@ export type OffscreenEvent =
   | { type: 'capture.started'; tabId: number; epoch: number }
   | { type: 'capture.paused'; tabId: number; epoch: number }
   | { type: 'capture.resumed'; tabId: number; epoch: number }
+  | { type: 'capture.flushed'; tabId: number; epoch: number; lastSeq: number }
   | { type: 'capture.error'; tabId: number; code: string; message: string }
   | { type: 'capture.ended'; tabId: number }
   | { type: 'debug.status'; data: OffscreenDebug }

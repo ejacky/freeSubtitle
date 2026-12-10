@@ -87,6 +87,8 @@ interface Session {
   lastSeekAt?: number;
   audioLevelHistory: number[];
   lastSegmentAt?: number;
+  /** Resolves the stop-time capture.flush wait when the ack arrives. */
+  flushWaiter?: () => void;
 }
 
 /** Live translations are best-effort: a slow provider must not stall the queue. */
@@ -337,12 +339,28 @@ export class SessionManager {
     }
     if (tabId !== undefined && session.tabId !== tabId) return;
 
+    // Flush the VAD tail *while the session still exists*: the flushed segment
+    // is delivered as audio.segment before the ack, and a null session would
+    // drop it.
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 500);
+      session.flushWaiter = () => {
+        clearTimeout(timer);
+        session.flushWaiter = undefined;
+        resolve();
+      };
+      this.offscreen.post({ type: 'capture.flush' });
+    });
     // Let in-flight recognition/translation land before the session is torn
     // down, but never let a slow provider hold the stop for long.
     await Promise.race([
       session.pipeline.whenIdle(),
       new Promise<void>((resolve) => setTimeout(resolve, 500)),
     ]);
+    const pending = session.pipeline.pendingTasks();
+    if (pending.length > 0) {
+      log('info', 'session.pending_segments', { count: pending.length });
+    }
     session.pipeline.close();
     await this.writer.flushNow(session.mediaKey);
     this.writer.setActiveMediaKey(undefined);
@@ -354,7 +372,6 @@ export class SessionManager {
     if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
     if (session.capturePauseTimer) clearTimeout(session.capturePauseTimer);
     session.pauseReasons.clear();
-    session.pipeline.close();
     session.service.stop();
     this.offscreen.post({ type: 'capture.stop' });
     await this.send(session, { type: 'session.stopped' }).catch(() => undefined);
@@ -597,6 +614,9 @@ export class SessionManager {
             sessionEpoch: session.captureEpoch,
           });
         }
+        break;
+      case 'capture.flushed':
+        session.flushWaiter?.();
         break;
       case 'capture.error':
         session.state = 'error';

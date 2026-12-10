@@ -79,6 +79,12 @@ function handleCommand(message: OffscreenCommand): void {
       capture?.stop();
       capture = null;
       break;
+    case 'capture.flush':
+      capture?.flush();
+      // Sent after any flushed segment (same port, FIFO), so the service worker
+      // can stop waiting as soon as the ack arrives.
+      send({ type: 'capture.flushed', tabId, epoch: capture?.currentEpoch ?? 0, lastSeq: seq });
+      break;
     case 'capture.pause':
       capture?.pause();
       break;

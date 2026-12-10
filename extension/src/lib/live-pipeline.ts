@@ -62,6 +62,7 @@ export class LivePipeline {
   private readonly hardCap = 128;
   private cutoffGeneration = -1;
   private asrInFlight = 0;
+  private currentAsr?: PipelineTask;
   private translateInFlight = 0;
   private dropped = 0;
   private spilled = 0;
@@ -155,6 +156,15 @@ export class LivePipeline {
     }
   }
 
+  /** Snapshot of ASR work that has not produced a cue yet (stop / backlog). */
+  pendingTasks(): PipelineTask[] {
+    return [
+      ...(this.currentAsr ? [this.currentAsr] : []),
+      ...this.asrQueue,
+      ...this.asrOverflow,
+    ];
+  }
+
   private pumpAsr(): void {
     while (this.asrQueue.length < this.limits.asr && this.asrOverflow.length > 0) {
       this.asrQueue.push(this.asrOverflow.shift()!);
@@ -162,6 +172,7 @@ export class LivePipeline {
     while (this.asrInFlight < 1 && this.asrQueue.length > 0) {
       const task = this.asrQueue.shift()!;
       this.asrInFlight++;
+      this.currentAsr = task;
       void this.runAsr(task);
     }
   }
@@ -190,6 +201,7 @@ export class LivePipeline {
       this.dropped++;
     } finally {
       this.asrInFlight--;
+      if (this.currentAsr === task) this.currentAsr = undefined;
       if (!this.closed) this.pumpAsr();
     }
   }

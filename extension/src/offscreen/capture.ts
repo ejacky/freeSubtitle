@@ -203,6 +203,15 @@ export class TabAudioCapture {
     this.callbacks.onPaused(this.epoch);
   }
 
+  /**
+   * Ends the current VAD segment (if any) without tearing the capture down.
+   * Returns the next seq so the service worker can tell "flushed, nothing to
+   * emit" apart from "still waiting".
+   */
+  flush(): void {
+    try { this.vad?.flush(); } catch { /* ignore */ }
+  }
+
   resume(epoch: number): void {
     // Always resync: the service worker re-anchors and bumps the epoch on every
     // capture.resume it sends, so the VAD clock must restart to match. A lost

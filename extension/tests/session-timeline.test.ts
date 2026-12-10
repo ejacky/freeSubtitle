@@ -84,6 +84,13 @@ class FakeOffscreen {
 
   post(message: Record<string, unknown>): void {
     this.posted.push(message);
+    // Mimic the offscreen document: every flush is acknowledged after the
+    // (synchronously emitted) tail segment.
+    if (message.type === 'capture.flush') {
+      queueMicrotask(() => {
+        this.emit({ type: 'capture.flushed', tabId: Number(message.tabId ?? 1), epoch: 0, lastSeq: 0 });
+      });
+    }
   }
 
   requestDebug(): void {
@@ -100,6 +107,10 @@ class FakeOffscreen {
 
   types(): string[] {
     return this.posted.map((message) => String(message.type));
+  }
+
+  clear(): void {
+    this.posted.length = 0;
   }
 
   last(type: string): Record<string, unknown> | undefined {
@@ -426,6 +437,23 @@ describe('session timeline wiring', () => {
     expect(snap.captureStartVideoTime).toBe(30);
     expect(snap.captureEpoch).toBe(2);
     expect(snap.capturePaused).toBe(false);
+  });
+
+  it('flushes capture and waits for the ack before tearing the session down', async () => {
+    manager = await startLive(offscreen);
+    offscreen.emit({ type: 'capture.started', tabId: 1, epoch: 1 });
+    await flush();
+    offscreen.clear();
+
+    const stopping = manager.stop();
+    await flush();
+    expect(offscreen.types()).toContain('capture.flush');
+    expect(offscreen.types()).not.toContain('capture.stop');
+
+    offscreen.emit({ type: 'capture.flushed', tabId: 1, epoch: 1, lastSeq: 0 });
+    await flush();
+    await stopping;
+    expect(offscreen.types()).toContain('capture.stop');
   });
 
   it('drops segments from an older epoch after a resume', async () => {
