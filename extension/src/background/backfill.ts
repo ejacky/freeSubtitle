@@ -104,14 +104,40 @@ export async function runBackfillTick(budgetMs = 15_000): Promise<{ translated: 
         await deleteSegment(job.mediaKey, job.id);
         continue;
       }
+      const src = result.text.trim();
+      const cueId = `${job.start.toFixed(2)}-${job.end.toFixed(2)}`;
+      // Translate immediately: a recognized-but-untranslated cue would otherwise
+      // sit pending forever (the translation queue is only fed on failure).
+      const hit = await svc.translateText(src, [], { timeoutMs: BACKFILL_TIMEOUT_MS });
+      const ok = hit.status === 'ok' && hit.zh.trim() !== '';
       trackWriters.writer.appendCue(track, {
-        id: `${job.start.toFixed(2)}-${job.end.toFixed(2)}`,
+        id: cueId,
         start: job.start,
         end: job.end,
-        src: result.text.trim(),
-        zh: '',
-        status: 'pending',
+        src,
+        zh: ok ? hit.zh : '',
+        status: ok ? 'ok' : 'pending',
       });
+      if (!ok) {
+        await saveTranslation({
+          cueId,
+          mediaKey: job.mediaKey,
+          text: src,
+          start: job.start,
+          end: job.end,
+          state: 'pending',
+          attempts: 0,
+          nextAttemptAt: Date.now() + 5_000,
+          createdAt: Date.now(),
+        });
+      }
+      // Filled windows no longer count as gaps.
+      if (track.gaps?.length) {
+        track.gaps = track.gaps.filter(
+          (gap) => Math.min(gap.end, job.end) - Math.max(gap.start, job.start) < (job.end - job.start) * 0.6,
+        );
+      }
+      if (track.endedAt && track.cues.length > 0) track.status = 'complete';
       await trackWriters.writer.flushNow(job.mediaKey);
       await deleteSegment(job.mediaKey, job.id);
       recognized++;

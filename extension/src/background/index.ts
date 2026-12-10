@@ -26,7 +26,7 @@ import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { REALTIME_ASR_PROFILE } from '../lib/asr/realtime';
 import { TIMELINE_VERSION } from '../lib/capture-session';
 import { trackWriters } from '../lib/track-writer-registry';
-import { clearBacklog } from '../lib/backlog-store';
+import { backlogCounts, clearBacklog } from '../lib/backlog-store';
 import {
   BACKFILL_ALARM,
   handleBackfillAlarm,
@@ -202,6 +202,8 @@ async function handleMessage(
     case 'playback.continue':
       sessions.continuePlayback();
       return { ok: true };
+    case 'backlog.summary':
+      return backlogCounts();
     case 'diagnostics.get': {
       const settings = await getSettings(true);
       const secrets = await getSecrets(true);

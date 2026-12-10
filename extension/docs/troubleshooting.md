@@ -170,6 +170,10 @@ partial 的设计就是“补缺失”，请求 API 是正常的。
 | `capture.unanchored` | 无法锚定且不属于 untimed，该段被丢弃 |
 | `capture.stale_segment` | 段的 generation/epoch 不匹配，被丢弃 |
 | `capture.epoch_mismatch` | offscreen 回报的 epoch 与 background 不一致 |
+| `capture.flushed` | 停止前 VAD 尾段已 flush 并回执，随后才关闭会话 |
+| `session.pending_segments` | 停止时有 N 段尚未识别，已写入 backlog |
+| `backfill.tick` | 后台补全完成一轮（翻译/识别条数） |
+| `pipeline.spill_asr` / `pipeline.spill_translate` | 内存队列溢出、转入溢出队列或 backlog |
 | `provider.failure` | ASR/翻译失败 |
 | `tab.send_failed` | content 未连上/页面刷新 |
 

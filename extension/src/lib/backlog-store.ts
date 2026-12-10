@@ -99,23 +99,25 @@ async function pruneOverflow<T extends { createdAt: number }>(
   storeName: string,
   max: number,
   keyOf: (row: T) => IDBValidKey,
-): Promise<void> {
+): Promise<T[]> {
   const tx = db.transaction(storeName, 'readwrite');
   const store = tx.objectStore(storeName);
   const rows = await all<T>(store);
-  if (rows.length > max) {
-    const evicted = rows.sort((a, b) => a.createdAt - b.createdAt).slice(0, rows.length - max);
-    for (const row of evicted) store.delete(keyOf(row));
-  }
+  const evicted = rows.length > max
+    ? rows.sort((a, b) => a.createdAt - b.createdAt).slice(0, rows.length - max)
+    : [];
+  for (const row of evicted) store.delete(keyOf(row));
   await done(tx);
+  return evicted;
 }
 
-export async function saveSegment(job: SegmentJob): Promise<void> {
+export async function saveSegment(job: SegmentJob): Promise<{ evicted: SegmentJob[] }> {
   const db = await openDb();
   const tx = db.transaction(SEGMENTS, 'readwrite');
   tx.objectStore(SEGMENTS).put(job);
   await done(tx);
-  await pruneOverflow<SegmentJob>(db, SEGMENTS, MAX_SEGMENTS, (row) => [row.mediaKey, row.id]);
+  const evicted = await pruneOverflow<SegmentJob>(db, SEGMENTS, MAX_SEGMENTS, (row) => [row.mediaKey, row.id]);
+  return { evicted };
 }
 
 export async function saveTranslation(job: TranslationJob): Promise<void> {

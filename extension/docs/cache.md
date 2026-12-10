@@ -503,3 +503,13 @@ navigator.storage.estimate().then(console.log)
 - track status/cues/coverage；
 - 当前字幕来源；
 - DB2 是否被使用只能看翻译延迟/provider 日志，诊断页不直接显示 DB2 记录。
+
+## 补全队列（backlog）
+
+实时链路来不及识别/翻译的内容会进入独立 DB `freeSubtitleBacklog`（v1）：
+
+- `segments`：未识别的音频段（`wav` + 视频时间窗 + 身份字段），最多 40 段（约 10 MB），7 天 TTL；
+- `translations`：待重译的 cue（`text` + 时间窗 + 退避字段），最多 200 条；
+- 预算淘汰最旧项时，被淘汰的区间写入 `TrackRecord.gaps`，补全后移除；
+- `TrackRecord.endedAt` 持久化「播到结尾」，后台补全可在会话结束后把轨道置为 `complete`；
+- `cache.clear` / `track.clear` 会一并清空对应 backlog。

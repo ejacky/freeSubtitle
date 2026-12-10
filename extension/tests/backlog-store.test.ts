@@ -61,12 +61,15 @@ describe('backlog store', () => {
   });
 
   it('keeps at most MAX_SEGMENTS, evicting the oldest', async () => {
+    let evictedTotal = 0;
     for (let i = 0; i < MAX_SEGMENTS + 3; i++) {
-      await saveSegment(segment(String(i), i));
+      const { evicted } = await saveSegment(segment(String(i), i));
+      evictedTotal += evicted.length;
     }
     const rows = await listSegments(MAX_SEGMENTS + 10);
     expect(rows).toHaveLength(MAX_SEGMENTS);
     expect(rows[0]!.id).toBe('3');
+    expect(evictedTotal).toBe(3);
   });
 
   it('deletes one segment without touching others', async () => {

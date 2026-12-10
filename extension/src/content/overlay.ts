@@ -281,7 +281,10 @@ export class SubtitleOverlay {
       this.translated.set(cue.id, {
         id: cue.id,
         zh: cue.zh,
-        status: cue.status,
+        // A cached pending cue has no Chinese yet; showing "翻译中…" forever is
+        // worse than the honest "原文 + 未翻译". The DB keeps pending so the
+        // backfill can still fill it in.
+        status: cue.status === 'pending' ? 'failed' : cue.status,
       });
     }
     this.sortedCues = [...this.sourceCues.values()].sort((a, b) => a.start - b.start);

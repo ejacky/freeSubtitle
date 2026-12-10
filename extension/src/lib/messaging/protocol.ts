@@ -61,6 +61,7 @@ export type UiToBackground =
   | { type: 'track.lookup'; tabId: number }
   | { type: 'track.clear'; mediaKey?: string }
   | { type: 'playback.continue' }
+  | { type: 'backlog.summary' }
   | { type: 'diagnostics.get' }
   | { type: 'logs.get' };
 

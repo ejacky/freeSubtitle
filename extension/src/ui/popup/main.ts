@@ -22,6 +22,7 @@ const cacheDetail = document.getElementById('cacheDetail') as HTMLDivElement;
 let settings: Settings | null = null;
 let view: SessionView | null = null;
 let lookup: TrackLookupResult | null = null;
+let backlog: { segments: number; translations: number } = { segments: 0, translations: 0 };
 let busy = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -33,6 +34,12 @@ function setNotice(message: string, error = false): void {
 
 async function activeTab(): Promise<chrome.tabs.Tab | undefined> {
   return (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+}
+
+function backlogText(): string {
+  const total = backlog.segments + backlog.translations;
+  if (total === 0) return '';
+  return `（后台补全：${backlog.segments} 段 / ${backlog.translations} 条）`;
 }
 
 function supportedUrl(url?: string): boolean {
@@ -104,15 +111,17 @@ function render(): void {
     startBtn.textContent = usable < 100 ? `播放中文字幕（中文 ${usable}%）` : '播放中文字幕';
     cacheCard.hidden = false;
     cacheTitle.textContent = usable < 100 ? `中文覆盖 ${usable}%` : '完整缓存';
-    cacheDetail.textContent = usable < 100 ? '存在未翻译片段；播放时保留原文。' : '可以直接实时显示。';
+    cacheDetail.textContent = usable < 100
+      ? `存在未翻译片段；播放时保留原文${backlogText()}`
+      : `可以直接实时显示${backlogText()}`;
   } else if (partial) {
     statusDot.classList.add('warn');
     statusText.textContent = `已有部分缓存（${Math.round((track?.progress ?? 0) * 100)}%）`;
-    detail.textContent = '已有缓存立即显示；缺失部分从当前位置补，不回溯；补全会调用 API。';
-    startBtn.textContent = '开始翻译（已有缓存直接显示）';
+    detail.textContent = '立即播放已有缓存，不再抓音频；缺失部分由后台补全。';
+    startBtn.textContent = `播放中文字幕（已有 ${usable}%）`;
     cacheCard.hidden = false;
     cacheTitle.textContent = `部分缓存 · ${track?.cues ?? 0} 条`;
-    cacheDetail.textContent = '可能需再次播放才能补完。';
+    cacheDetail.textContent = `缺失部分后台补全中，播放不受影响${backlogText()}`;
   } else {
     statusDot.classList.add('ok');
     statusText.textContent = '第一次播放';
@@ -131,6 +140,8 @@ async function load(): Promise<void> {
     if (tab?.id) {
       lookup = await sendRuntime<TrackLookupResult>({ type: 'track.lookup', tabId: tab.id });
     }
+    backlog = await sendRuntime<{ segments: number; translations: number }>({ type: 'backlog.summary' })
+      .catch(() => ({ segments: 0, translations: 0 }));
     // settings.get does not return secret keys; the presence flags do.
     const selected = settings!.providers.translation.find((p) => p.id === settings!.translationProvider);
     const selectedKey = selected?.apiKeyStorageKey;
@@ -175,7 +186,9 @@ async function start(): Promise<void> {
     if (!tab?.id) throw new Error('找不到当前标签页');
     if (!lookup?.video) throw new Error('当前页面没有找到可翻译的视频');
     const track = lookup?.track;
-    const intent = track?.found && track.status === 'complete' ? 'cached' : 'live';
+    // Any usable cache wins: the second pass must be instant and must not
+    // re-run ASR/translation.
+    const intent = track?.found && (track.cues ?? 0) > 0 ? 'cached' : 'live';
     let streamId = '';
     if (intent === 'live') {
       await sendRuntime({ type: 'session.prepare' });

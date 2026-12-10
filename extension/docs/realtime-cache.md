@@ -216,3 +216,10 @@ capture 只有在 reason 集合为空时 resume。
 | complete 仍空白 | 当前时间是否命中 cue；complete ≠ 全覆盖 |
 
 调试入口见 [troubleshooting.md](troubleshooting.md)。
+
+## 10. 第二遍与后台补全
+
+- 只要轨道存在且 `cues > 0`（含 `partial`），popup 就走 `cached`：不抓音频、不请求 ASR/翻译，缺失区间显示空白并交给后台补全。
+- 停止会话时先 `capture.flush` 等 VAD 尾段，再把未识别段与未翻译 cue 写入 backlog；4 s 后关闭 offscreen。
+- 后台 `fs-backfill` alarm（1 min）先重译再识别，只操作没有活跃会话的 mediaKey；缺 Key 不计入失败次数。
+- cached 里 `pending`/`failed` 的 cue 显示原文 +「未翻译」，补全完成后下次播放显示中文。

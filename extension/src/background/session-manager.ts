@@ -779,7 +779,10 @@ export class SessionManager {
         this.handleTranslated(session, task, text, zh, status),
       onSpill: (task) => log('warn', 'pipeline.spill_asr', { seq: task.seq, start: task.start }),
       onTranslateSpill: (task, text) =>
-        log('warn', 'pipeline.spill_translate', { seq: task.seq, chars: text.length }),
+        {
+          log('warn', 'pipeline.spill_translate', { seq: task.seq, chars: text.length });
+          this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end);
+        },
       onAsrFailure: (task) => this.persistSegment(session, task),
       onTranslateFailure: (task, text) =>
         this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end),
@@ -844,6 +847,15 @@ export class SessionManager {
       wav: task.wav,
       attempts: 0,
       createdAt: Date.now(),
+    }).then(({ evicted }) => {
+      if (!session.track || evicted.length === 0) return;
+      // The budget evicted older audio: record the lost windows so a later pass
+      // can explain/fill them.
+      for (const row of evicted) {
+        if (row.mediaKey !== session.mediaKey) continue;
+        session.track.gaps = [...(session.track.gaps ?? []), { start: row.start, end: row.end }];
+      }
+      this.writer.markDirty(session.track);
     }).catch(() => undefined);
   }
 
