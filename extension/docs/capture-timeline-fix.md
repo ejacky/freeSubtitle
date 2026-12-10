@@ -1,6 +1,6 @@
 # 字幕首帧与 capture 时间基准修复方案
 
-- 状态：已实施（v8）
+- 状态：已实施（含复审修复）
 - 日期：2026-12-10
 - 适用版本：0.3.1
 - 关联 issue：[#14](https://github.com/ejacky/freeSubtitle/issues/14)
@@ -18,7 +18,7 @@ reanchorValue(timeKnown, currentTime);
 anchorCaptureTime(current, sample, timeKnown);
 computeSegmentAnchor(currentTime, t1, timeKnown);
 computeSegmentWindow(anchor, t0, t1);
-shouldAnchorFrame(activeFrameId, frameId);
+canAnchorFromVideo(activeFrameId, frameId, video);
 ```
 
 约定：
@@ -26,6 +26,7 @@ shouldAnchorFrame(activeFrameId, frameId);
 - `0` 是合法锚点；
 - `-1` 表示未锚定；
 - `computeSegmentWindow` 对未锚定/NaN/Infinity/负值返回 `null`；
+- `canAnchorFromVideo` 排除占位帧（`area` 与 `duration` 都为 0）、非当前帧与无效 `currentTime`；
 - 锚点与 epoch 由 background 统一维护。
 
 ## 2. 未锚定自愈
@@ -36,14 +37,13 @@ shouldAnchorFrame(activeFrameId, frameId);
 anchor = max(0, currentTime - t1)
 ```
 
-只用于首段/异常兜底，正常路径由 `capture.started` / `handleTime` 建立锚点。仍无法锚定时丢弃该段并记录 `capture.unanchored`。
+只用于首段/异常兜底，正常路径由 `updateFrame`（当前帧真实视频）与 `capture.started` 建立锚点。仍无法锚定且会话没有 `mediaKey`（无时间轴）时按锚点 0 处理，只做实时显示；有时间轴则丢弃该段并记录 `capture.unanchored`。
 
 ## 3. ASR 队列快照
 
 `AsrItem` 增加：
 
 ```ts
-anchor: number;
 start: number;
 end: number;
 ```
@@ -52,6 +52,14 @@ end: number;
 - `cachedCovers` 使用同一窗口；
 - `transcribeOne` 只读 `item.start/item.end`；
 - 不读当前 `captureStartVideoTime`。
+
+## 3.1 复审修复（2026-12-10）
+
+第一版实现被两位审核代理发现一处回归，已修：
+
+- **占位帧被当成 0 秒视频**：content 在本帧没有 `<video>` 时会发 `ZERO`（`area`、`duration`、`currentTime` 全为 0）。第一版只校验 `currentTime >= 0`，「0 是合法锚点」使它直接把整场锚定到 0，fallback 之后出现的真实视频也纠正不回来。现在 `updateFrame` 用 `canAnchorFromVideo()` 过滤，占位帧只更新帧信息、不参与锚定也不置 `timeKnown`。
+- 顺带清理：删除从未被调用的 `shouldAnchorFrame`（其语义与生产实现相反）、删除只写不读的 `AsrItem.anchor`、补 `OffscreenDebug.epoch`。
+- 新增 `tests/session-timeline.test.ts`：这是仓库第一个 `SessionManager` 接线用例，覆盖「占位帧不锚定」「首个真实视频锚定」「暂停恢复重锚 + epoch++」「旧 epoch 段被丢弃」「无 mediaKey 会话仍出字幕」。删除 `beginResume`、把锚定判空改回 falsy、或让占位帧参与锚定，任一改动都会让它变红。
 
 ## 4. capture epoch
 
@@ -157,3 +165,11 @@ Debug 页面展示 anchor/timeKnown/captureEpoch 与上述计数。
 - 短暂停 <180ms 约 100ms 漂移不修；
 - 旧错位缓存不迁移，直接失效；
 - 不调整 VAD 分段参数。
+
+## 13. 复审未做的后续项
+
+- `capture.resume` 若在断连窗口丢失，background 会认为已恢复而 offscreen 永久 paused：需要 ACK 超时重发，属可靠性改造，单独立项；
+- 「epoch → anchor 映射表」重构（让暂停前已发出的旧段也能落到正确位置），当前直接丢弃；
+- iframe 重载 / 同 tab 换源后不重锚（既有问题）；
+- 恢复瞬间最多丢 250ms 音频（恢复由 `content.time` 的 250ms 上报驱动）；
+- `package-lock.json` 的 `version` 仍落后（发布前用 `npm install --package-lock-only` 统一）。

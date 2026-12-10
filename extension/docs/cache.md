@@ -171,7 +171,7 @@ start = captureStartVideoTime + t0
 end   = captureStartVideoTime + t1
 ```
 
-- `captureStartVideoTime`：开始抓音频/seek 后视频的 `currentTime`；
+- `captureStartVideoTime`：开始抓音频 / seek / capture 恢复后视频的 `currentTime`；`0` 是合法值，`-1` 表示尚未锚定；
 - `t0`：VAD 段相对本次 capture 起点的开始；
 - `t1`：VAD 段相对 capture 起点的结束。
 

@@ -55,6 +55,9 @@
 ## 实时
 
 - [ ] 无缓存从当前位置开始，不 seek 0
+- [ ] 开始翻译后、首条字幕出现前显示「正在生成字幕…」，首条字幕后消失
+- [ ] 暂停时显示「已暂停，继续播放后生成字幕」；视频播完后占位消失
+- [ ] 找不到 video 的 fallback 会话同样有占位并照常出字幕
 - [ ] ASR 原文先上屏，角标 `实时 · 翻译中`
 - [ ] 翻译完成同一 id 更新中文，角标 `实时`
 - [ ] 暂停中的视频从当前时间播放
@@ -87,6 +90,9 @@
 - [ ] 拖到未缓存区：从新位置 live
 - [ ] 拖到已缓存区：立即显示缓存
 - [ ] seek 后 captureStartVideoTime rebase
+- [ ] 暂停 ≥1 秒再继续：captureStartVideoTime 重锚到恢复位置，`captureEpoch` +1
+- [ ] 从 0:00 起播：锚点为 0 且不再漂移；诊断页 `anchor` 不为 `-1`
+- [ ] 暂停恢复后诊断页 `staleSegment` / `selfHealed` 不持续增长
 - [ ] seek 后 generation 增加，live/ASR 队列清空
 - [ ] seek 后 TrackRecord 保留并重新发送给 overlay
 - [ ] 快速连续拖动不会产生 seek 风暴（使用 seeked）

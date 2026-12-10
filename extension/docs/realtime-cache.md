@@ -57,7 +57,7 @@ cue.start = captureStartVideoTime + segment.t0
 cue.end   = captureStartVideoTime + segment.t1
 ```
 
-`captureStartVideoTime` 在启动/seek/capture 恢复后重锚，`0` 是合法锚点，`-1` 表示未锚定；`t0/t1` 是 VAD 段相对本次 capture 起点的时间。capture 每次 pause/resume 会递增 epoch，旧 epoch 段会被丢弃。
+`captureStartVideoTime` 在启动/seek/capture 恢复后重锚，`0` 是合法锚点，`-1` 表示未锚定；`t0/t1` 是 VAD 段相对本次 capture 起点的时间。每次 capture 恢复（pause → resume）会递增 epoch，旧 epoch 段会被丢弃。没有 `mediaKey` 的会话（快捷键启动、找不到 video 的 fallback）不写时间轴，未锚定时按 0 起算，只做实时显示。
 
 ### 显示顺序
 

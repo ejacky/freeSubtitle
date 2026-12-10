@@ -53,6 +53,7 @@
 | 缓存 cue 存在但 overlay 不显示 | overlay 未加载 track、当前时间在 gap | `overlayVisible`、`currentCue`、track.cues |
 | 暂停继续后整体前移 | capture 恢复未重锚/旧 epoch 段 | `captureStartVideoTime`、`captureEpoch`、`capture.resume` |
 | 多次快速暂停后缓存偏移 | <180ms 短暂停约 100ms 漂移会累积 | 诊断 anchor、`capture.resume`；清缓存重录 |
+| 暂停继续后字幕不再更新 | `capture.resume` 丢失或 epoch 不一致，段全被丢弃 | `captureEpoch`、`staleSegment`、`capture.epoch_mismatch`，重新开始翻译 |
 | 字幕内容串到另一部视频 | 缓存 key 冲突 | `mediaKey`、pageUrl、duration、videoIndex |
 
 ### 处理
@@ -162,11 +163,15 @@ partial 的设计就是“补缺失”，请求 API 是正常的。
 | event | 含义 |
 |---|---|
 | `seek` | 拖动，from/to/generation |
-| `capture.pause` / `capture.resume` | capture 暂停/恢复及原因 |
-| `audio.segment.received` | 收到 VAD 段 |
-| `audio.segment.cached` | 该段被缓存覆盖，跳过 ASR |
+| `capture.pause` / `capture.resume` | capture 暂停/恢复，含 anchor 与 epoch |
+| `capture.self_healed` | 未锚定时用 `currentTime - t1` 兜底锚定 |
+| `capture.unanchored` | 无法锚定，该段被丢弃（有时间轴的会话） |
+| `capture.stale_segment` | 段的 generation/epoch 不匹配，被丢弃 |
+| `capture.epoch_mismatch` | offscreen 回报的 epoch 与 background 不一致 |
 | `provider.failure` | ASR/翻译失败 |
 | `tab.send_failed` | content 未连上/页面刷新 |
+
+诊断页音频面板的 `anchor` / `captureEpoch` / `offscreenEpoch` / `staleSegment` / `selfHealed` 依次对应：当前锚点（`-1` 为未锚定）、background 认为的 epoch、offscreen 自己的 epoch、被丢弃的旧段计数、兜底锚定次数。
 
 ## 10. 复制信息
 
