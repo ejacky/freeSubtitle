@@ -62,6 +62,19 @@ describe('track store', () => {
     expect(await getTrack('m2')).toBeNull();
   });
 
+  it('keeps a track usable after the translation provider changes', async () => {
+    const rec = { ...record(5), providerModel: 'deepl' };
+    await saveTrack(rec);
+    expect(await getTrack('m5')).not.toBeNull();
+    expect(
+      await getTrack('m5', {
+        promptVersion: 1,
+        asrProfile: REALTIME_ASR_PROFILE,
+        timelineVersion: 2,
+      }),
+    ).not.toBeNull();
+  });
+
   it('ignores a track from another ASR profile', async () => {
     await saveTrack(record(3));
     expect(

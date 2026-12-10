@@ -40,11 +40,9 @@ async function getService(): Promise<TranslationService> {
 
 async function expectedTrackParams() {
   const settings = await loadSettings();
+  void settings;
   return {
     promptVersion: PROMPT_VERSION,
-    providerModel: settings.providers.translation.find(
-      (provider) => provider.id === settings.translationProvider,
-    )?.model,
     asrProfile: REALTIME_ASR_PROFILE,
     timelineVersion: TIMELINE_VERSION,
   };
@@ -188,12 +186,7 @@ async function saveSegmentAttempt(job: SegmentJob): Promise<void> {
 
 /** False when no translation provider can run (missing key / disabled / in cooldown). */
 function providerUsable(svc: TranslationService): boolean {
-  try {
-    const statuses = svc.getProviderStatuses();
-    return statuses.some((status) => status.ok !== false && !status.lastError);
-  } catch {
-    return false;
-  }
+  return svc.hasUsableTranslation();
 }
 
 /** Creates the periodic alarm when there is work; clears it when drained. */

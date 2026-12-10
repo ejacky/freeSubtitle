@@ -114,7 +114,6 @@ async function handleMessage(
       return view;
     }
     case 'settings.update': {
-      const previous = settingsCache;
       await saveSettings(message.settings);
       if (message.secrets && Object.keys(message.secrets).length > 0) {
         const existing = await loadSecrets();
@@ -122,12 +121,9 @@ async function handleMessage(
       }
       settingsCache = await loadSettings();
       secretsCache = await loadSecrets();
-      const providerChanged =
-        previous !== null &&
-        previous !== undefined &&
-        previous.translationProvider !== settingsCache.translationProvider;
-      const restartRequired = Boolean(providerChanged && sessions.activeTabId !== undefined);
-      if (restartRequired) await sessions.stop();
+      // Provider choice is automatic; a key/provider edit applies in place via
+      // applySettings, no session restart needed.
+      const restartRequired = false;
       sessions.applySettings(settingsCache, secretsCache);
       refreshBackfillService();
       return { ok: true, settings: settingsCache, restartRequired };
@@ -173,12 +169,8 @@ async function handleMessage(
         };
       }
       const mediaKey = await mediaKeyFor(video.video);
-      const providerModel = settings.providers.translation.find(
-        (provider) => provider.id === settings.translationProvider,
-      )?.model;
       const track = await getTrack(mediaKey, {
         promptVersion: PROMPT_VERSION,
-        providerModel,
         asrProfile: REALTIME_ASR_PROFILE,
         timelineVersion: TIMELINE_VERSION,
       });

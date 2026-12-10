@@ -64,7 +64,7 @@ function normalize(record: TrackRecord): TrackRecord {
 
 export async function getTrack(
   mediaKey: string,
-  expected?: { promptVersion: number; providerModel?: string; asrProfile: string; timelineVersion: number },
+  expected?: { promptVersion: number; asrProfile: string; timelineVersion: number },
 ): Promise<TrackRecord | null> {
   try {
     const db = await openDb();
@@ -80,7 +80,8 @@ export async function getTrack(
     if (normalized.timelineVersion !== TIMELINE_VERSION) return null;
     if (expected) {
       if (normalized.promptVersion !== expected.promptVersion) return null;
-      if ((normalized.providerModel ?? '') !== (expected.providerModel ?? '')) return null;
+      // providerModel is diagnostic only: translation may come from DeepL or
+      // OpenCode Go, and switching providers must keep the track usable.
       if (normalized.asrProfile !== expected.asrProfile) return null;
       if (normalized.timelineVersion !== expected.timelineVersion) return null;
     }

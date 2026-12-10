@@ -23,6 +23,7 @@ import { saveSegment, saveTranslation } from '../lib/backlog-store';
 import { syncBackfillAlarm } from './backfill';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
+import { firstAvailableTranslationModel } from '../lib/providers/registry';
 import { selectFrame } from '../lib/frame-selection';
 import { isNoopSeek } from '../lib/seek';
 import { computeBeginResume, shouldAcceptSegment, TIMELINE_VERSION } from '../lib/capture-session';
@@ -194,13 +195,10 @@ export class SessionManager {
     session.pipeline = this.createPipeline(session);
 
     if (mediaKey) {
-      const providerModel = settings.providers.translation.find(
-        (provider) => provider.id === settings.translationProvider,
-      )?.model;
+      const providerModel = firstAvailableTranslationModel(settings, secrets);
       session.track =
         (await getTrack(mediaKey, {
           promptVersion: PROMPT_VERSION,
-          providerModel,
           asrProfile: REALTIME_ASR_PROFILE,
           timelineVersion: TIMELINE_VERSION,
         })) ?? {
