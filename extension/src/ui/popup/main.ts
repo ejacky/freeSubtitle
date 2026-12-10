@@ -7,7 +7,6 @@ const statusDot = document.getElementById('statusDot') as HTMLSpanElement;
 const statusText = document.getElementById('statusText') as HTMLDivElement;
 const detail = document.getElementById('detail') as HTMLDivElement;
 const startBtn = document.getElementById('startBtn') as HTMLButtonElement;
-const continueBtn = document.getElementById('continueBtn') as HTMLButtonElement;
 const stopBtn = document.getElementById('stopBtn') as HTMLButtonElement;
 const notice = document.getElementById('notice') as HTMLDivElement;
 const optionsLink = document.getElementById('optionsLink') as HTMLButtonElement;
@@ -65,11 +64,10 @@ function render(): void {
 
   if (active) {
     statusDot.classList.add(state === 'error' ? 'bad' : state === 'degraded' ? 'warn' : 'busy');
-    statusText.textContent = view?.autoPaused ? '字幕落后，已暂停' : '翻译中';
+    statusText.textContent = '翻译中';
     detail.textContent = view?.detail ?? '';
     startBtn.hidden = true;
     stopBtn.hidden = false;
-    continueBtn.hidden = !view?.autoPaused;
     cacheCard.hidden = true;
     if (view?.stats) {
       const minutes = Math.max(1, Math.round((Date.now() - view.stats.startedAt) / 60000));
@@ -81,7 +79,6 @@ function render(): void {
 
   startBtn.hidden = false;
   stopBtn.hidden = true;
-  continueBtn.hidden = true;
   stats.textContent = '';
   if (!settings.privacy.consentAccepted || !keysReady) {
     statusDot.classList.add('warn');
@@ -226,10 +223,6 @@ async function stop(): Promise<void> {
 
 startBtn.addEventListener('click', () => void start());
 stopBtn.addEventListener('click', () => void stop());
-continueBtn.addEventListener('click', async () => {
-  await sendRuntime({ type: 'playback.continue' });
-  await load();
-});
 optionsLink.addEventListener('click', () => chrome.runtime.openOptionsPage());
 debugLink.addEventListener('click', () => {
   void chrome.tabs.create({ url: chrome.runtime.getURL('debug.html') });

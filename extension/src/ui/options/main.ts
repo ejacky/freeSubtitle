@@ -15,7 +15,6 @@ const position = $<HTMLSelectElement>('position');
 const fontScale = $<HTMLInputElement>('fontScale');
 const opacity = $<HTMLInputElement>('opacity');
 const hideNative = $<HTMLInputElement>('hideNative');
-const autoPause = $<HTMLInputElement>('autoPause');
 const consent = $<HTMLInputElement>('consent');
 const clearCache = $<HTMLButtonElement>('clearCache');
 const exportLogs = $<HTMLButtonElement>('exportLogs');
@@ -43,7 +42,6 @@ function readForm(): Settings {
     ...settings,
     output: { ...settings.output },
     privacy: { ...settings.privacy },
-    ui: { ...settings.ui },
   };
   next.output.layout = layout.value as Settings['output']['layout'];
   next.output.position = position.value as Settings['output']['position'];
@@ -51,7 +49,6 @@ function readForm(): Settings {
   next.output.opacity = Number(opacity.value) || 0.5;
   next.output.hideNative = hideNative.checked;
   next.privacy.consentAccepted = consent.checked;
-  next.ui.autoPause = autoPause.checked;
   return next;
 }
 
@@ -112,7 +109,6 @@ async function init(): Promise<void> {
   fontScale.value = String(settings.output.fontScale);
   opacity.value = String(settings.output.opacity);
   hideNative.checked = settings.output.hideNative;
-  autoPause.checked = settings.ui.autoPause ?? true;
   consent.checked = settings.privacy.consentAccepted;
   groqKey.placeholder = data.secrets.groq ? '已保存，留空不修改' : '未设置';
   opencodeKey.placeholder = data.secrets['opencode-go'] ? '已保存，留空不修改' : '未设置';

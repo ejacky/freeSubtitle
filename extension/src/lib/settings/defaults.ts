@@ -65,9 +65,6 @@ export const DEFAULT_SETTINGS: Settings = {
     ttlDays: 30,
     maxEntries: 20000,
   },
-  ui: {
-    autoPause: true,
-  },
 };
 
 function clone<T>(value: T): T {
@@ -102,7 +99,6 @@ export function mergeSettings(stored: unknown): Settings {
     },
     privacy: { consentAccepted: Boolean(s.privacy?.consentAccepted) },
     cache: { ...base.cache, ...(s.cache ?? {}) },
-    ui: { ...base.ui, ...(s.ui ?? {}) },
     version: 3,
   };
 

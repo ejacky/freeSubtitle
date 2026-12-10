@@ -86,7 +86,6 @@ function init(): void {
       if (!sessionStarted || !frameActive) return;
       generation++;
       overlay?.clearLive();
-      overlay?.hideBuffer();
       const time = registry.video?.currentTime ?? 0;
       showIdlePlaceholder(registry.video);
       send({ type: 'content.seek', generation, currentTime: time });
@@ -235,19 +234,6 @@ function init(): void {
         cachedTrack = message.cues;
         overlay?.loadTrack(message.cues);
         break;
-      case 'playback.control': {
-        const video = registry.video;
-        if (message.action === 'pause') {
-          if (video) video.pause();
-          overlay?.showBuffer(5, () => {
-            void chrome.runtime.sendMessage({ type: 'playback.continue' });
-          });
-        } else {
-          overlay?.hideBuffer();
-          if (video) void video.play().catch(() => undefined);
-        }
-        break;
-      }
       case 'subtitles.clear':
         overlay?.clearLive();
         break;

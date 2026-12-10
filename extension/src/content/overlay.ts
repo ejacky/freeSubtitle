@@ -133,33 +133,6 @@ const CSS = `
   transition: opacity 160ms ease;
 }
 .toast.hidden { display: none; }
-.buffer {
-  position: fixed;
-  left: 50%;
-  top: 18px;
-  transform: translateX(-50%);
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 13px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.96);
-  color: #fff;
-  font-size: 13px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
-}
-.buffer.hidden { display: none; }
-.buffer button {
-  pointer-events: auto;
-  border: 1px solid #475569;
-  border-radius: 7px;
-  background: #1e293b;
-  color: #fff;
-  padding: 4px 8px;
-  font: inherit;
-  cursor: pointer;
-}
 `;
 
 export class SubtitleOverlay {
@@ -175,8 +148,6 @@ export class SubtitleOverlay {
   private sourceBadgeEl: HTMLSpanElement | null = null;
   private cacheCueIds = new Set<string>();
   private toastEl: HTMLDivElement | null = null;
-  private bufferEl: HTMLDivElement | null = null;
-  private bufferTimer?: ReturnType<typeof setInterval>;
   private nativeStyle: HTMLStyleElement | null = null;
 
   private video: HTMLVideoElement | null = null;
@@ -363,33 +334,6 @@ export class SubtitleOverlay {
     this.lastKey = '';
   }
 
-  showBuffer(seconds: number, onContinue: () => void): void {
-    this.ensureHost();
-    if (!this.bufferEl) return;
-    this.bufferEl.textContent = '字幕生成落后，已暂停 · ';
-    const label = document.createElement('span');
-    label.textContent = `${seconds} 秒后自动继续`;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = '继续播放（字幕可能落后）';
-    btn.addEventListener('click', () => { this.hideBuffer(); onContinue(); });
-    this.bufferEl.append(label, btn);
-    this.bufferEl.classList.remove('hidden');
-    if (this.bufferTimer) clearInterval(this.bufferTimer);
-    let left = seconds;
-    this.bufferTimer = setInterval(() => {
-      left--;
-      label.textContent = `${Math.max(0, left)} 秒后自动继续`;
-      if (left <= 0) this.hideBuffer();
-    }, 1000);
-  }
-
-  hideBuffer(): void {
-    if (this.bufferTimer) clearInterval(this.bufferTimer);
-    this.bufferTimer = undefined;
-    this.bufferEl?.classList.add('hidden');
-  }
-
   showNotice(message: string, durationMs = 4500): void {
     this.ensureHost();
     if (!this.toastEl) return;
@@ -429,9 +373,7 @@ export class SubtitleOverlay {
     this.sourceBadgeEl = null;
     this.cacheCueIds.clear();
     this.toastEl = null;
-    this.bufferEl = null;
     this.clearPlaceholder();
-    this.hideBuffer();
     this.nativeStyle?.remove();
     this.nativeStyle = null;
     if (this.toastTimer) clearTimeout(this.toastTimer);
@@ -529,9 +471,7 @@ export class SubtitleOverlay {
 
     const toast = document.createElement('div');
     toast.className = 'toast hidden';
-    const buffer = document.createElement('div');
-    buffer.className = 'buffer hidden';
-    wrap.append(cue, toast, buffer);
+    wrap.append(cue, toast);
     shadow.append(wrap);
 
     this.host = host;
@@ -545,7 +485,6 @@ export class SubtitleOverlay {
     this.badgeEl = badge;
     this.sourceBadgeEl = sourceBadge;
     this.toastEl = toast;
-    this.bufferEl = buffer;
     this.loadCustomPosition();
     try {
       chrome.storage.onChanged.addListener(this.onStorageChanged);

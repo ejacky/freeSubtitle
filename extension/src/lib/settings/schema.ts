@@ -49,7 +49,4 @@ export interface Settings {
     ttlDays: number;
     maxEntries: number;
   };
-  ui: {
-    autoPause: boolean;
-  };
 }
