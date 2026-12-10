@@ -66,7 +66,6 @@ export interface AsrItem {
   t1: number;
   generation: number;
   controller: AbortController;
-  anchor: number;
   start: number;
   end: number;
 }

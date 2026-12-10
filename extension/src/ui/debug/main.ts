@@ -163,6 +163,7 @@ function renderAudio(): void {
       ['anchor', s?.captureStartVideoTime ?? '—'],
       ['timeKnown', s?.timeKnown ? '是' : '否'],
       ['captureEpoch', s?.captureEpoch ?? '—'],
+      ['offscreenEpoch', o?.epoch ?? '—'],
       ['capturePaused', s?.capturePaused ? '是' : '否'],
       ['unanchored', s?.stats?.unanchoredCount ?? 0],
       ['staleSegment', s?.stats?.staleSegmentCount ?? 0],

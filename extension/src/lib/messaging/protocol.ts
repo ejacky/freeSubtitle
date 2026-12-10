@@ -170,6 +170,7 @@ export interface OffscreenDebug {
   lastLevel?: number;
   active: boolean;
   paused: boolean;
+  epoch?: number;
   segmentCount: number;
   lastSegmentBytes: number;
   lastT0: number;

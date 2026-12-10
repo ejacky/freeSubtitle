@@ -70,7 +70,7 @@ export class TabAudioCapture {
     };
   }
 
-  async start(streamId: string, vadConfig: VadConfig, epoch = 1): Promise<void> {
+  async start(streamId: string, vadConfig: VadConfig, epoch: number): Promise<void> {
     this.stop();
     this.active = true;
     this.paused = false;
@@ -211,7 +211,8 @@ export class TabAudioCapture {
   }
 
   resume(epoch: number): void {
-    if (!this.active) return;
+    if (!this.active || !this.paused) return;
+    try { this.vad?.flush(); } catch { /* ignore */ }
     this.paused = false;
     this.epoch = epoch;
     this.vad?.reset();
