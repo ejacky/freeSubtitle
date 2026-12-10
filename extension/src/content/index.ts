@@ -42,8 +42,14 @@ function init(): void {
       if (frameActive) {
         generation++;
         overlay?.clear();
-        if (video) overlay?.attach(video);
-        else overlay?.activateFallback();
+        if (video) {
+          overlay?.attach(video);
+          lastPaused = video.paused;
+          showIdlePlaceholder(video);
+        } else {
+          overlay?.activateFallback();
+          showIdlePlaceholder(null);
+        }
         if (video) send({ type: 'content.ready', video: info });
         else send({ type: 'content.video', video: ZERO });
       } else if (video) {
@@ -82,13 +88,7 @@ function init(): void {
       overlay?.clearLive();
       overlay?.hideBuffer();
       const time = registry.video?.currentTime ?? 0;
-      if (intent === 'live') {
-        if (registry.video?.paused) {
-          overlay?.showPausedPlaceholder('已暂停，继续播放后生成字幕');
-        } else if (!overlay?.hasCueAt(time)) {
-          overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
-        }
-      }
+      showIdlePlaceholder(registry.video);
       send({ type: 'content.seek', generation, currentTime: time });
     },
     onState: (info) => {
@@ -105,7 +105,11 @@ function init(): void {
       cachedTrack = null;
       overlay?.clear();
       const video = registry.video;
-      if (video) overlay?.attach(video);
+      if (video) {
+        overlay?.attach(video);
+        lastPaused = video.paused;
+      }
+      showIdlePlaceholder(video);
       send({ type: 'content.ready', video: info });
     },
   });
@@ -144,6 +148,26 @@ function init(): void {
     if (video) overlay.attach(video);
   }
 
+  /**
+   * Single place that decides the idle hint: ended, paused, or "generating"
+   * while playing with no cue at the current position. Cached sessions never
+   * show hints (they have nothing to generate).
+   */
+  function showIdlePlaceholder(video: HTMLVideoElement | null): void {
+    if (!overlay || intent !== 'live') return;
+    if (video?.ended) {
+      overlay.showPausedPlaceholder('视频已播完，请拖动进度或重新播放');
+      return;
+    }
+    if (video && video.paused) {
+      overlay.showPausedPlaceholder('已暂停，继续播放后生成字幕');
+      return;
+    }
+    if (!video || !overlay.hasCueAt(video.currentTime)) {
+      overlay.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
+    }
+  }
+
   function activateFrame(nextSettings: Settings): void {
     settings = nextSettings;
     frameActive = true;
@@ -153,22 +177,18 @@ function init(): void {
     if (video) {
       overlay?.attach(video);
       lastPaused = video.paused;
-      if (intent === 'live' && video.paused) {
-        overlay?.showPausedPlaceholder('已暂停，继续播放后生成字幕');
-      } else if (intent === 'live' && !overlay?.hasCueAt(video.currentTime)) {
-        overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
+      showIdlePlaceholder(video);
+      if (intent === 'live' && !video.ended && video.muted) video.muted = false;
+      // An ended video must not be replayed here: it would immediately override
+      // the "视频已播完" hint shown above.
+      if (!video.ended) {
+        void video.play().catch(() => {
+          overlay?.showNotice('请手动点击视频播放，再重试开始翻译', 6000);
+        });
       }
-      if (intent === 'live' && video.muted) video.muted = false;
-      void video.play().catch(() => {
-        overlay?.showNotice('请手动点击视频播放，再重试开始翻译', 6000);
-      });
     } else {
       overlay?.activateFallback();
-      // No <video> at all (closed shadow root, site-specific player): the
-      // overlay bar is the only feedback, so still show the placeholder.
-      if (intent === 'live') {
-        overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
-      }
+      showIdlePlaceholder(null);
     }
     announce();
     sendTime();

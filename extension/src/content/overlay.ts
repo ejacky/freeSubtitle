@@ -201,6 +201,7 @@ export class SubtitleOverlay {
   };
   private placeholder: string | null = null;
   private placeholderTimer?: ReturnType<typeof setTimeout>;
+  private placeholderHideTimer?: ReturnType<typeof setTimeout>;
   private raf = 0;
   private lastKey = '';
   private toastTimer?: ReturnType<typeof setTimeout>;
@@ -295,17 +296,28 @@ export class SubtitleOverlay {
   setLive(lines: LiveLine[]): void {
     this.live = lines.slice(-2);
     this.liveAt = performance.now();
-    if (this.live.length > 0) this.clearPlaceholder();
+    // While paused keep the paused hint: live lines stay on screen for 15 s and
+    // render() already hides the hint behind them.
+    const paused = Boolean(this.video?.paused) && !this.video?.ended;
+    if (this.live.length > 0 && !paused) this.clearPlaceholder();
     this.lastKey = '';
   }
 
   showPlaceholder(text: string, fallbackText = '当前位置没有检测到语音', afterMs = 10000): void {
     this.placeholder = text;
-    if (this.placeholderTimer) clearTimeout(this.placeholderTimer);
+    this.clearPlaceholderTimers();
     this.placeholderTimer = setTimeout(() => {
       if (!this.placeholder) return;
       this.placeholder = fallbackText;
       this.lastKey = '';
+      // A hint that never expires looks like "still working" forever (silent
+      // video, no speech). Swap to the honest text, then hide it.
+      this.placeholderHideTimer = setTimeout(() => {
+        this.placeholderHideTimer = undefined;
+        if (!this.placeholder) return;
+        this.placeholder = null;
+        this.lastKey = '';
+      }, 10_000);
     }, afterMs);
     this.lastKey = '';
   }
@@ -315,16 +327,21 @@ export class SubtitleOverlay {
   }
 
   showPausedPlaceholder(text: string): void {
-    if (this.placeholderTimer) clearTimeout(this.placeholderTimer);
-    this.placeholderTimer = undefined;
+    this.clearPlaceholderTimers();
     this.placeholder = text;
     this.lastKey = '';
   }
 
   clearPlaceholder(): void {
+    this.clearPlaceholderTimers();
+    this.placeholder = null;
+  }
+
+  private clearPlaceholderTimers(): void {
     if (this.placeholderTimer) clearTimeout(this.placeholderTimer);
     this.placeholderTimer = undefined;
-    this.placeholder = null;
+    if (this.placeholderHideTimer) clearTimeout(this.placeholderHideTimer);
+    this.placeholderHideTimer = undefined;
   }
 
   clear(): void {
