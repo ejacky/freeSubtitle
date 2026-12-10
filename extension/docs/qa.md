@@ -19,7 +19,13 @@
 - [ ] 默认 Whisper 为 turbo，8 秒分段
 - [ ] 首条字幕前有占位，首条字幕出现后消失
 - [ ] 暂停 10s/auto-pause/seek 恢复后 cue 时间正确
-- [ ] 0:00 起播锚点保持 0
+- [ ] 可见视频从 0:00 起播：锚点保持 0（0×0 / 隐藏元素本来就不会锚定）
+- [ ] 迟到视频（启动时 content 选不中、几秒后才出现）：锚点由首段自愈建立，不打在视频出现时刻
+- [ ] 视频在捕获开始后从头重开：诊断页 `untimed=是`，只出实时字幕、不产生新 track
+- [ ] 暂停提示在实时行到达后仍可见（离开前 15s 窗口也能看到）
+- [ ] 无语音/静音持续 40s 后占位自动收起，不再永久显示「正在识别」
+- [ ] 换视频元素/换源后，首条字幕前有占位
+- [ ] 播完的视频上点开始：显示「视频已播完」且不会自动重播
 - [ ] 旧 timelineVersion 缓存被忽略
 - [ ] 设置页不出现 preset/model/prompt/术语/归一化控件
 - [ ] 识别配置变更后旧 TrackRecord 不复用
@@ -92,7 +98,7 @@
 - [ ] 拖到已缓存区：立即显示缓存
 - [ ] seek 后 captureStartVideoTime rebase
 - [ ] 暂停 ≥1 秒再继续：captureStartVideoTime 重锚到恢复位置，`captureEpoch` +1
-- [ ] 从 0:00 起播：锚点为 0 且不再漂移；诊断页 `anchor` 不为 `-1`
+- [ ] 可见视频从 0:00 起播：锚点为 0 且不再漂移；诊断页 `anchor` 不为 `-1`（0×0 元素例外）
 - [ ] 暂停恢复后诊断页 `staleSegment` / `selfHealed` 不持续增长
 - [ ] seek 后 generation 增加，live/ASR 队列清空
 - [ ] seek 后 TrackRecord 保留并重新发送给 overlay

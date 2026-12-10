@@ -94,7 +94,7 @@ KeyPath：mediaKey
 
 ```text
 数据库：freeSubtitle
-版本：1
+版本：2
 Store：translations
 KeyPath：key
 ```
@@ -393,7 +393,7 @@ key = sha256("v1␟zh-CN␟こんにちは␟␟")
 DB1 cue 立即显示
 ```
 
-如果被 `cachedCovers` 判定覆盖（`ok`/`source` 且重叠 ≥60%），不 ASR，也不查 DB2。
+如果被 `cachedCovers` 判定覆盖（`status` 为 `ok`、`zh` 非空且重叠 ≥60%），不 ASR，也不查 DB2；无时间轴的 `untimed` 段不参与该判断。
 
 ### partial，当前位置无 cue
 
@@ -468,7 +468,7 @@ DB2 没有时间轴，必须写进 DB1 才能显示。
 ## 12. 已知限制
 
 - DB1 每次 cue 更新都重写整条 TrackRecord；
-- 每次 `saveTrack` 都执行 prune；
+- prune 由 TrackWriter 在 flush 后按累计次数/时间触发（约每 20 次或 60 s），`saveTrack` 本身不 prune；
 - prune 使用 `getAll()`，长视频下写放大明显；
 - DB1 没有按字节/时长淘汰；
 - DB2 的 `hits` 不参与淘汰；

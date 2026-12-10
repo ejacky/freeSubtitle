@@ -163,15 +163,17 @@ partial 的设计就是“补缺失”，请求 API 是正常的。
 | event | 含义 |
 |---|---|
 | `seek` | 拖动，from/to/generation |
-| `capture.pause` / `capture.resume` | capture 暂停/恢复，含 anchor 与 epoch |
-| `capture.self_healed` | 未锚定时用 `currentTime - t1` 兜底锚定 |
-| `capture.unanchored` | 无法锚定，该段被丢弃（有时间轴的会话） |
+| `capture.pause` | capture 暂停：reasons、at |
+| `capture.resume` | capture 恢复：oldAnchor/newAnchor、epoch、generation |
+| `capture.self_healed` | 音频时钟启动后，用 `currentTime - t1` 建立锚点（迟到视频的主路径） |
+| `capture.untimed` | 该会话没有可用时间轴（无视频时间或视频在捕获开始后重开）：按 0 显示、不写缓存 |
+| `capture.unanchored` | 无法锚定且不属于 untimed，该段被丢弃 |
 | `capture.stale_segment` | 段的 generation/epoch 不匹配，被丢弃 |
 | `capture.epoch_mismatch` | offscreen 回报的 epoch 与 background 不一致 |
 | `provider.failure` | ASR/翻译失败 |
 | `tab.send_failed` | content 未连上/页面刷新 |
 
-诊断页音频面板的 `anchor` / `captureEpoch` / `offscreenEpoch` / `staleSegment` / `selfHealed` 依次对应：当前锚点（`-1` 为未锚定）、background 认为的 epoch、offscreen 自己的 epoch、被丢弃的旧段计数、兜底锚定次数。
+诊断页音频面板的 `anchor` / `timeKnown` / `untimed` / `captureEpoch` / `offscreenEpoch` / `staleSegment` / `selfHealed` 依次对应：当前锚点（`-1` 为未锚定）、是否已拿到视频时间、是否降级为「只显示不写缓存」、background 认为的 epoch、offscreen 自己的 epoch、被丢弃的旧段计数、自愈建锚次数。
 
 ## 10. 复制信息
 

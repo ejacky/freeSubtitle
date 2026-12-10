@@ -57,7 +57,7 @@ cue.start = captureStartVideoTime + segment.t0
 cue.end   = captureStartVideoTime + segment.t1
 ```
 
-`captureStartVideoTime` 在启动/seek/capture 恢复后重锚，`0` 是合法锚点，`-1` 表示未锚定；`t0/t1` 是 VAD 段相对本次 capture 起点的时间。每次 capture 恢复（pause → resume）会递增 epoch，旧 epoch 段会被丢弃。没有任何真实视频时间的会话（content 选不中 video 的 fallback、快捷键启动且未找到视频）未锚定时按 0 起算，只做实时显示，这些 cue 不写 TrackStore。
+`captureStartVideoTime` 在启动（音频时钟启动前的首个真实视频）/ seek / capture 恢复后建立，或由首段自愈 `currentTime - t1` 建立；音频时钟启动后不再用迟到的 `video.currentTime` 建锚。`0` 是合法锚点，`-1` 表示未锚定；`t0/t1` 是 VAD 段相对本次 capture 起点的时间。每次 capture 恢复（pause → resume）会递增 epoch，旧 epoch 段会被丢弃。没有可用时间轴的会话（content 选不中 video 的 fallback、快捷键启动且未找到视频、视频在捕获开始后才重开导致自愈为负）按 0 起算，只做实时显示，这些 cue 不写 TrackStore（诊断页 `untimed=是`）。
 
 ### 显示顺序
 
@@ -93,7 +93,7 @@ start = captureStartVideoTime + t0
 end   = captureStartVideoTime + t1
 ```
 
-如果已有 cue 与这段音频重叠 ≥60%，且 cue 状态为 `ok`/`source`，跳过 ASR。
+如果已有 cue 与这段音频重叠 ≥60%，且 cue 状态为 `ok`、`zh` 非空，跳过 ASR。无时间轴（`untimed`）的段不参与该判断，也不写缓存。
 
 因此 partial 启动时：
 
