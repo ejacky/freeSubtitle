@@ -10,8 +10,6 @@ const deeplKey = $<HTMLInputElement>('deeplKey');
 const groqStatus = $<HTMLSpanElement>('groqStatus');
 const opencodeStatus = $<HTMLSpanElement>('opencodeStatus');
 const deeplStatus = $<HTMLSpanElement>('deeplStatus');
-const translationProvider = $<HTMLSelectElement>('translationProvider');
-const providerHint = $<HTMLParagraphElement>('providerHint');
 const layout = $<HTMLSelectElement>('layout');
 const position = $<HTMLSelectElement>('position');
 const fontScale = $<HTMLInputElement>('fontScale');
@@ -32,16 +30,6 @@ let settings: Settings;
 let pendingSecrets: Record<string, string> = {};
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-function updateProviderHint(): void {
-  providerHint.textContent =
-    translationProvider.value === 'deepl'
-      ? '默认 DeepL：填写 Groq + DeepL Key（Free Key 以 :fx 结尾）；没有可切 OpenCode。'
-      : '当前 OpenCode Go：填写 Groq + OpenCode Key。';
-  document.querySelectorAll<HTMLElement>('[data-key-provider]').forEach((field) => {
-    field.classList.toggle('current', field.dataset.keyProvider === translationProvider.value);
-  });
-}
-
 function showToast(message: string, error = false): void {
   toast.textContent = message;
   toast.classList.toggle('error', error);
@@ -57,7 +45,6 @@ function readForm(): Settings {
     privacy: { ...settings.privacy },
     ui: { ...settings.ui },
   };
-  next.translationProvider = translationProvider.value as Settings['translationProvider'];
   next.output.layout = layout.value as Settings['output']['layout'];
   next.output.position = position.value as Settings['output']['position'];
   next.output.fontScale = Number(fontScale.value) || 1;
@@ -92,7 +79,7 @@ async function save(silent = false): Promise<SaveResult> {
     opencodeKey.placeholder = '已保存，留空不修改';
     deeplKey.placeholder = '已保存，留空不修改';
     saveState.textContent = '已保存';
-    if (!silent) showToast(res.restartRequired ? '翻译服务已切换，当前翻译已停止；请重新开始翻译' : '设置已保存');
+  if (!silent) showToast('设置已保存，翻译服务会自动选择');
     return { ok: true, restartRequired: Boolean(res.restartRequired) };
   } catch (err) {
     saveState.textContent = '保存失败';
@@ -105,7 +92,6 @@ async function test(id: string, direction: 'translation' | 'asr', el: HTMLSpanEl
   el.textContent = '测试中…';
   const saved = await save(true);
   if (!saved.ok) { el.textContent = '请先保存'; return; }
-  if (saved.restartRequired) showToast('翻译服务已切换，当前翻译已停止；请重新开始翻译');
   try {
     const res = await sendRuntime<ProviderTestResult>({ type: 'provider.test', providerId: id, direction });
     el.textContent = res.ok ? `正常${res.latencyMs ? ` · ${res.latencyMs}ms` : ''} · ${res.message}` : res.message;
@@ -121,8 +107,6 @@ async function test(id: string, direction: 'translation' | 'asr', el: HTMLSpanEl
 async function init(): Promise<void> {
   const data = await sendRuntime<SettingsView>({ type: 'settings.get' });
   settings = data.settings;
-  translationProvider.value = settings.translationProvider;
-  updateProviderHint();
   layout.value = settings.output.layout;
   position.value = settings.output.position;
   fontScale.value = String(settings.output.fontScale);
@@ -142,7 +126,6 @@ deeplKey.addEventListener('input', () => { if (deeplKey.value.trim()) pendingSec
 $('testGroq').addEventListener('click', () => void test('groq-whisper', 'asr', groqStatus));
 $('testOpenCode').addEventListener('click', () => void test('opencode-deepseek', 'translation', opencodeStatus));
 $('testDeepL').addEventListener('click', () => void test('deepl', 'translation', deeplStatus));
-translationProvider.addEventListener('change', updateProviderHint);
 saveBtn.addEventListener('click', () => void save());
 clearCache.addEventListener('click', async () => {
   await sendRuntime({ type: 'cache.clear' });

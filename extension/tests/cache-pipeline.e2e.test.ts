@@ -29,6 +29,10 @@ vi.mock('../src/lib/translate/service', () => ({
         : { zh: '', provider: 'mock', status: 'failed' as const };
     }
 
+    hasUsableTranslation() {
+      return true;
+    }
+
     getProviderStatuses() {
       return [{ id: 'mock', label: 'Mock', ok: true }];
     }

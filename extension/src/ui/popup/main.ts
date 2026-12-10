@@ -59,10 +59,8 @@ function render(): void {
   statusDot.className = 'dot';
   setup.hidden = keysReady;
   if (!keysReady) {
-    const provider = settings!.providers.translation.find((p) => p.id === settings!.translationProvider);
-    const suffix =
-      provider?.id === 'deepl' ? '没有 DeepL Key 可切 OpenCode。' : '';
-    setupDetail.textContent = `需要 Groq 与 ${provider?.label ?? settings.translationProvider} 的 Key。${suffix}`;
+    setupDetail.textContent =
+      '需要 Groq Key，以及 DeepL 或 OpenCode Go 任一 Key（自动选择：DeepL 优先，不可用切 OpenCode Go）。';
   }
 
   if (active) {
@@ -143,9 +141,9 @@ async function load(): Promise<void> {
     backlog = await sendRuntime<{ segments: number; translations: number }>({ type: 'backlog.summary' })
       .catch(() => ({ segments: 0, translations: 0 }));
     // settings.get does not return secret keys; the presence flags do.
-    const selected = settings!.providers.translation.find((p) => p.id === settings!.translationProvider);
-    const selectedKey = selected?.apiKeyStorageKey;
-    const keysReady = Boolean(data.secrets.groq) && (!selectedKey || Boolean(data.secrets[selectedKey]));
+    const keysReady =
+      Boolean(data.secrets.groq) &&
+      (Boolean(data.secrets.deepl) || Boolean(data.secrets['opencode-go']));
     (settings as Settings & { __keysReady?: boolean }).__keysReady = keysReady;
     render();
     if (tab && !supportedUrl(tab.url)) {
