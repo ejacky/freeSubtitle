@@ -2,7 +2,7 @@
 
 - 状态：已实施（含复审修复）
 - 日期：2026-12-10
-- 适用版本：0.3.1
+- 适用版本：0.4.0
 - 关联 issue：[#14](https://github.com/ejacky/freeSubtitle/issues/14)
 
 本方案修复首条字幕前空窗、capture 暂停/恢复后时间基准漂移、0 秒起播锚定误判，以及旧 epoch/旧 generation 段在重锚后错算。
