@@ -37,6 +37,24 @@ export function computeSegmentWindow(anchor: number, t0: number, t1: number): Se
   return { anchor, start, end };
 }
 
-export function shouldAnchorFrame(activeFrameId: number | undefined, frameId: number): boolean {
-  return activeFrameId === undefined || activeFrameId === frameId;
+export interface AnchorableVideo {
+  currentTime: number;
+  duration: number;
+  area: number;
+}
+
+/**
+ * A video may anchor the audio clock only when it belongs to the active frame
+ * and is a real element rather than the `ZERO` placeholder the content script
+ * sends when a frame has no <video> yet (area and duration are both 0 there).
+ * Anchoring the placeholder would pin the whole session to 0.
+ */
+export function canAnchorFromVideo(
+  activeFrameId: number | undefined,
+  frameId: number,
+  video: AnchorableVideo,
+): boolean {
+  if (activeFrameId !== frameId) return false;
+  if (!(video.duration > 0) && !(video.area > 0)) return false;
+  return Number.isFinite(video.currentTime) && video.currentTime >= 0;
 }

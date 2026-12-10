@@ -56,6 +56,22 @@ describe('VadSegmenter', () => {
     expect(segments).toHaveLength(0);
   });
 
+  it('reset restarts the sample clock so t0/t1 stay relative to the new run', () => {
+    const segments: { t0: number; t1: number }[] = [];
+    const vad = new VadSegmenter(CONFIG, (segment) => segments.push(segment));
+    vad.push(silence(2));
+    vad.push(tone(1));
+    vad.push(silence(1));
+    expect(segments.at(-1)!.t1).toBeGreaterThan(3.5);
+
+    vad.reset();
+    vad.push(tone(1));
+    vad.push(silence(1));
+    // The audio clock must restart at 0; session-manager re-anchors on seek.
+    expect(segments.at(-1)!.t0).toBeLessThan(1);
+    expect(segments.at(-1)!.t1).toBeLessThan(2.5);
+  });
+
   it('splits very long continuous speech', () => {
     const segments: unknown[] = [];
     const vad = new VadSegmenter(CONFIG, (segment) => segments.push(segment));

@@ -27,6 +27,7 @@ import { computeBeginResume, shouldAcceptSegment, TIMELINE_VERSION } from '../li
 import {
   CAPTURE_UNANCHORED,
   anchorCaptureTime,
+  canAnchorFromVideo,
   computeSegmentAnchor,
   computeSegmentWindow,
   isCaptureAnchored,
@@ -471,12 +472,9 @@ export class SessionManager {
         void this.writer.flushNow(session.mediaKey);
       }
     }
-    if (
-      session.intent === 'live' &&
-      session.activeFrameId === frameId &&
-      Number.isFinite(video.currentTime) &&
-      video.currentTime >= 0
-    ) {
+    // The content script also reports a ZERO placeholder for frames without a
+    // <video>; only a real, active-frame video may establish the anchor.
+    if (session.intent === 'live' && canAnchorFromVideo(session.activeFrameId, frameId, video)) {
       session.timeKnown = true;
       session.captureStartVideoTime = anchorCaptureTime(
         session.captureStartVideoTime,
@@ -622,6 +620,12 @@ export class SessionManager {
         });
       }
     }
+    if (!isCaptureAnchored(anchor) && !session.track) {
+      // No mediaKey means no timeline is persisted (hotkey start, fallback
+      // overlay): subtitles are live-only, so a 0-based clock is enough. Drop
+      // this branch and such sessions would go silent.
+      anchor = 0;
+    }
     if (!isCaptureAnchored(anchor)) {
       session.stats.unanchoredCount++;
       log('warn', 'capture.unanchored', { t0: event.t0, t1: event.t1, generation: event.generation });
@@ -639,7 +643,6 @@ export class SessionManager {
       t1: event.t1,
       generation: event.generation,
       controller: new AbortController(),
-      anchor: window.anchor,
       start: window.start,
       end: window.end,
     });
@@ -818,6 +821,7 @@ export class SessionManager {
   }
 
   private reconcileCapture(session: Session): void {
+    if (session.intent !== 'live') return;
     const shouldPause = session.pauseReasons.size > 0;
     if (shouldPause) {
       if (session.capturePaused || session.capturePauseTimer) return;

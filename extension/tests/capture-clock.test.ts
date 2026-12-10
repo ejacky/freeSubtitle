@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   CAPTURE_UNANCHORED,
   anchorCaptureTime,
+  canAnchorFromVideo,
   computeSegmentAnchor,
   computeSegmentWindow,
   isCaptureAnchored,
   reanchorValue,
-  shouldAnchorFrame,
 } from '../src/lib/capture-clock';
 
 describe('capture clock', () => {
@@ -48,10 +48,18 @@ describe('capture clock', () => {
     expect(clamped!.end - clamped!.start).toBeGreaterThanOrEqual(0.1);
   });
 
-  it('only anchors the active frame', () => {
-    expect(shouldAnchorFrame(undefined, 3)).toBe(true);
-    expect(shouldAnchorFrame(1, 3)).toBe(false);
-    expect(shouldAnchorFrame(1, 1)).toBe(true);
-    expect(shouldAnchorFrame(0, 0)).toBe(true);
+  it('only anchors the active frame of a real video', () => {
+    const real = { currentTime: 12.5, duration: 600, area: 640 * 360 };
+    expect(canAnchorFromVideo(3, 3, real)).toBe(true);
+    expect(canAnchorFromVideo(1, 3, real)).toBe(false);
+    expect(canAnchorFromVideo(undefined, 3, real)).toBe(false);
+  });
+
+  it('never anchors the ZERO placeholder the content script sends', () => {
+    const zero = { currentTime: 0, duration: 0, area: 0 };
+    expect(canAnchorFromVideo(0, 0, zero)).toBe(false);
+    // A real video element before metadata loads still has layout.
+    expect(canAnchorFromVideo(0, 0, { currentTime: 0, duration: 0, area: 640 * 360 })).toBe(true);
+    expect(canAnchorFromVideo(0, 0, { currentTime: Number.NaN, duration: 60, area: 0 })).toBe(false);
   });
 });
