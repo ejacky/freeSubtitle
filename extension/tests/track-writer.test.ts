@@ -7,6 +7,7 @@ function track(cues = 0): TrackRecord {
   return {
     version: 2,
     asrProfile: REALTIME_ASR_PROFILE,
+    timelineVersion: 2,
     mediaKey: 'm1',
     pageUrl: 'https://example.test/watch',
     title: 'x',

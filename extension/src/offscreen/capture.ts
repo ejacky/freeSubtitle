@@ -3,10 +3,12 @@ import { VadSegmenter, type SpeechSegment } from './vad';
 import { encodeWav } from './wav';
 
 export interface CaptureCallbacks {
-  onSegment: (wav: ArrayBuffer, segment: SpeechSegment, generation: number) => void;
+  onSegment: (wav: ArrayBuffer, segment: SpeechSegment, generation: number, epoch: number) => void;
   onLevel: (rms: number) => void;
   onEnded: () => void;
   onError: (code: string, message: string) => void;
+  onPaused: (epoch: number) => void;
+  onResumed: (epoch: number) => void;
 }
 
 /**
@@ -23,6 +25,7 @@ export class TabAudioCapture {
   private vadConfig: VadConfig | null = null;
   private paused = false;
   private generation = 0;
+  private epoch = 0;
   private seq = 0;
   private lastLevelAt = 0;
   private active = false;
@@ -39,12 +42,17 @@ export class TabAudioCapture {
     return this.active;
   }
 
+  get currentEpoch(): number {
+    return this.epoch;
+  }
+
   debugStatus() {
     const track = this.stream?.getAudioTracks()[0];
     const settings = track?.getSettings();
     return {
       active: this.active,
       paused: this.paused,
+      epoch: this.epoch,
       segmentCount: this.segmentCount,
       lastSegmentBytes: this.lastSegmentBytes,
       lastT0: this.lastT0,
@@ -62,12 +70,13 @@ export class TabAudioCapture {
     };
   }
 
-  async start(streamId: string, vadConfig: VadConfig): Promise<void> {
+  async start(streamId: string, vadConfig: VadConfig, epoch = 1): Promise<void> {
     this.stop();
     this.active = true;
     this.paused = false;
     this.vadConfig = vadConfig;
     this.generation = 0;
+    this.epoch = epoch;
     this.seq = 0;
     this.segmentCount = 0;
     this.lastSegmentBytes = 0;
@@ -109,7 +118,7 @@ export class TabAudioCapture {
         this.lastSegmentBytes = wav.byteLength;
         this.lastT0 = segment.t0;
         this.lastT1 = segment.t1;
-        this.callbacks.onSegment(wav, segment, this.generation);
+        this.callbacks.onSegment(wav, segment, this.generation, this.epoch);
       });
 
       let connected = false;
@@ -198,17 +207,21 @@ export class TabAudioCapture {
     this.paused = true;
     try { this.vad?.flush(); } catch { /* ignore */ }
     this.vad = null;
+    this.callbacks.onPaused(this.epoch);
   }
 
-  resume(): void {
-    if (!this.active || !this.paused) return;
+  resume(epoch: number): void {
+    if (!this.active) return;
     this.paused = false;
+    this.epoch = epoch;
+    this.vad?.reset();
     if (this.vadConfig) {
       this.vad = new VadSegmenter(this.vadConfig, (segment) => {
         const wav = encodeWav(segment.samples);
-        this.callbacks.onSegment(wav, segment, this.generation);
+        this.callbacks.onSegment(wav, segment, this.generation, this.epoch);
       });
     }
+    this.callbacks.onResumed(this.epoch);
   }
 
   private async createCaptureContext(): Promise<AudioContext> {

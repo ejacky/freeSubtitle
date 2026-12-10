@@ -160,7 +160,13 @@ function renderAudio(): void {
     <div class="bar"><span style="width:${Math.min(100, Math.round(level * 400))}%"></span></div>
     <div class="muted">历史 ${esc(spark)}</div>
     ${rows([
+      ['anchor', s?.captureStartVideoTime ?? '—'],
+      ['timeKnown', s?.timeKnown ? '是' : '否'],
+      ['captureEpoch', s?.captureEpoch ?? '—'],
       ['capturePaused', s?.capturePaused ? '是' : '否'],
+      ['unanchored', s?.stats?.unanchoredCount ?? 0],
+      ['staleSegment', s?.stats?.staleSegmentCount ?? 0],
+      ['selfHealed', s?.stats?.selfHealedCount ?? 0],
       ['pauseReasons', (s?.pauseReasons ?? []).join(', ') || '无'],
       ['captureMode', s?.captureMode ?? o?.processorMode ?? '—'],
       ['offscreen', o ? `${o.active ? 'active' : 'inactive'}${o.paused ? ' / paused' : ''}` : '未创建'],

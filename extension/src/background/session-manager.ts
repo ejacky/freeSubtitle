@@ -1,4 +1,5 @@
 import type {
+  AsrItem,
   LiveLine,
   SessionIntent,
   SessionView,
@@ -22,16 +23,16 @@ import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
 import { selectFrame } from '../lib/frame-selection';
 import { isNoopSeek } from '../lib/seek';
+import { computeBeginResume, shouldAcceptSegment, TIMELINE_VERSION } from '../lib/capture-session';
+import {
+  CAPTURE_UNANCHORED,
+  anchorCaptureTime,
+  computeSegmentAnchor,
+  computeSegmentWindow,
+  isCaptureAnchored,
+  reanchorValue,
+} from '../lib/capture-clock';
 import { REALTIME_ASR, REALTIME_ASR_PROFILE, REALTIME_PROMPT_CHARS } from '../lib/asr/realtime';
-
-interface AsrItem {
-  seq: number;
-  wav: ArrayBuffer;
-  t0: number;
-  t1: number;
-  generation: number;
-  controller: AbortController;
-}
 
 interface Session {
   tabId: number;
@@ -70,6 +71,8 @@ interface Session {
   detail: string;
   stats: SessionView['stats'] & {};
   captureStartVideoTime: number;
+  timeKnown: boolean;
+  captureEpoch: number;
   pauseReasons: Set<'user' | 'auto' | 'seek' | 'buffer'>;
   capturePaused: boolean;
   capturePauseTimer?: ReturnType<typeof setTimeout>;
@@ -158,8 +161,13 @@ export class SessionManager {
         inputTokens: 0,
         outputTokens: 0,
         lastLatencyMs: 0,
+        unanchoredCount: 0,
+        staleSegmentCount: 0,
+        selfHealedCount: 0,
       },
-      captureStartVideoTime: 0,
+      captureStartVideoTime: CAPTURE_UNANCHORED,
+      timeKnown: false,
+      captureEpoch: 0,
       pauseReasons: new Set(),
       capturePaused: false,
       autoPaused: false,
@@ -179,9 +187,11 @@ export class SessionManager {
           promptVersion: PROMPT_VERSION,
           providerModel,
           asrProfile: REALTIME_ASR_PROFILE,
+          timelineVersion: TIMELINE_VERSION,
         })) ?? {
           version: 2,
           asrProfile: REALTIME_ASR_PROFILE,
+          timelineVersion: TIMELINE_VERSION,
           mediaKey,
           pageUrl: '',
           title: '',
@@ -221,7 +231,9 @@ export class SessionManager {
           streamId,
           generation: 0,
           vad: REALTIME_ASR.vad,
+          epoch: 1,
         });
+        session.captureEpoch = 1;
       }
 
       await injectContent(tabId);
@@ -380,6 +392,8 @@ export class SessionManager {
       autoPaused: session.autoPaused,
       userPaused: session.userPaused,
       captureStartVideoTime: session.captureStartVideoTime,
+      timeKnown: session.timeKnown,
+      captureEpoch: session.captureEpoch,
       capturePaused: session.capturePaused,
       pauseReasons: [...session.pauseReasons],
       generation: session.generation,
@@ -457,8 +471,18 @@ export class SessionManager {
         void this.writer.flushNow(session.mediaKey);
       }
     }
-    if (session.intent === 'live' && !session.captureStartVideoTime && video.currentTime) {
-      session.captureStartVideoTime = video.currentTime;
+    if (
+      session.intent === 'live' &&
+      session.activeFrameId === frameId &&
+      Number.isFinite(video.currentTime) &&
+      video.currentTime >= 0
+    ) {
+      session.timeKnown = true;
+      session.captureStartVideoTime = anchorCaptureTime(
+        session.captureStartVideoTime,
+        video.currentTime,
+        true,
+      );
     }
   }
 
@@ -526,9 +550,24 @@ export class SessionManager {
     switch (event.type) {
       case 'capture.started':
         session.state = 'running';
-        if (!session.captureStartVideoTime) session.captureStartVideoTime = session.currentTime;
+        session.captureEpoch = Math.max(session.captureEpoch, event.epoch);
+        session.captureStartVideoTime = anchorCaptureTime(
+          session.captureStartVideoTime,
+          session.currentTime,
+          session.timeKnown,
+        );
         this.setBadge('ON');
         this.setDetail(session, '音频识别中…');
+        break;
+      case 'capture.paused':
+        break;
+      case 'capture.resumed':
+        if (event.epoch !== session.captureEpoch) {
+          log('warn', 'capture.epoch_mismatch', {
+            eventEpoch: event.epoch,
+            sessionEpoch: session.captureEpoch,
+          });
+        }
         break;
       case 'capture.error':
         session.state = 'error';
@@ -556,13 +595,41 @@ export class SessionManager {
     session: Session,
     event: Extract<OffscreenEvent, { type: 'audio.segment' }>,
   ): void {
-    if (!session.audioActive || event.generation !== session.generation) return;
+    if (!session.audioActive) return;
+
+    if (!shouldAcceptSegment(event.generation, session.generation, event.epoch, session.captureEpoch)) {
+      session.stats.staleSegmentCount++;
+      log('debug', 'capture.stale_segment', {
+        generation: event.generation,
+        sessionGeneration: session.generation,
+        epoch: event.epoch,
+        sessionEpoch: session.captureEpoch,
+      });
+      return;
+    }
     session.lastAudibleAt = Date.now();
     session.lastSegmentAt = Date.now();
-
-    const start = session.captureStartVideoTime + event.t0;
-    const end = session.captureStartVideoTime + event.t1;
-    if (this.cachedCovers(session, start, end)) return;
+    let anchor = session.captureStartVideoTime;
+    if (!isCaptureAnchored(anchor) && session.timeKnown) {
+      anchor = computeSegmentAnchor(session.currentTime, event.t1, true);
+      if (isCaptureAnchored(anchor)) {
+        session.captureStartVideoTime = anchor;
+        session.stats.selfHealedCount++;
+        log('info', 'capture.self_healed', {
+          currentTime: session.currentTime,
+          t1: event.t1,
+          anchor,
+        });
+      }
+    }
+    if (!isCaptureAnchored(anchor)) {
+      session.stats.unanchoredCount++;
+      log('warn', 'capture.unanchored', { t0: event.t0, t1: event.t1, generation: event.generation });
+      return;
+    }
+    const window = computeSegmentWindow(anchor, event.t0, event.t1);
+    if (!window) return;
+    if (this.cachedCovers(session, window.start, window.end)) return;
 
     const wav = base64ToArrayBuffer(event.wavBase64);
     session.asrQueue.push({
@@ -572,6 +639,9 @@ export class SessionManager {
       t1: event.t1,
       generation: event.generation,
       controller: new AbortController(),
+      anchor: window.anchor,
+      start: window.start,
+      end: window.end,
     });
     if (session.asrQueue.length > MAX_ASR_QUEUE) {
       session.state = 'degraded';
@@ -627,8 +697,8 @@ export class SessionManager {
     session.lastContext = [deduped];
 
     const id = `live-${item.seq}`;
-    const start = Math.max(0, session.captureStartVideoTime + item.t0);
-    const end = Math.max(start + 0.1, session.captureStartVideoTime + item.t1);
+    const start = item.start;
+    const end = item.end;
     const pending: LiveLine = { id, source: deduped, zh: '', t0: item.t0, t1: item.t1, status: 'pending' };
     this.upsertLive(session, pending);
     if (session.track) {
@@ -690,7 +760,8 @@ export class SessionManager {
 
   private handleTime(session: Session, currentTime: number, paused: boolean, rate: number): void {
     let didSeek = false;
-    if (Number.isFinite(currentTime)) {
+    if (Number.isFinite(currentTime) && currentTime >= 0) {
+      session.timeKnown = true;
       const sinceSeek = session.lastSeekAt ? Date.now() - session.lastSeekAt : Number.POSITIVE_INFINITY;
       if (session.lastTime > 0 && Math.abs(currentTime - session.lastTime) > 3 && sinceSeek > 500) {
         this.handleSeek(session, currentTime);
@@ -707,6 +778,7 @@ export class SessionManager {
       session.autoPaused = false;
       session.pauseReasons.delete('auto');
       session.captureStartVideoTime = currentTime;
+      session.timeKnown = true;
       session.lastSeekTo = currentTime;
       session.lagSince = 0;
     }
@@ -733,6 +805,7 @@ export class SessionManager {
       session.currentTime = newTime;
       session.lastTime = newTime;
       session.captureStartVideoTime = newTime;
+      session.timeKnown = true;
     }
     session.generation++;
     session.asrQueue.forEach((item) => item.controller.abort());
@@ -768,10 +841,23 @@ export class SessionManager {
       session.capturePauseTimer = undefined;
     }
     if (!session.capturePaused) return;
+    this.beginResume(session);
+  }
+
+  private beginResume(session: Session): void {
+    if (session.pauseReasons.size > 0) return;
+    const oldAnchor = session.captureStartVideoTime;
+    const next = computeBeginResume(session.captureEpoch, session.timeKnown, session.currentTime);
+    session.captureEpoch = next.epoch;
+    session.captureStartVideoTime = next.anchor;
     session.capturePaused = false;
-    this.offscreen.post({ type: 'capture.resume' });
+    this.offscreen.post({ type: 'capture.resume', epoch: next.epoch });
     log('info', 'capture.resume', {
-      reasons: [],
+      oldAnchor,
+      newAnchor: next.anchor,
+      generation: session.generation,
+      epoch: next.epoch,
+      capturePaused: false,
       at: session.currentTime,
     });
   }
@@ -789,6 +875,10 @@ export class SessionManager {
       return;
     }
     if (session.asrQueue.length === 0 && session.asrInFlight === 0 && !session.asrProcessing) {
+      session.lagSince = 0;
+      return;
+    }
+    if (!isCaptureAnchored(session.captureStartVideoTime)) {
       session.lagSince = 0;
       return;
     }
@@ -830,8 +920,12 @@ export class SessionManager {
     session.autoPaused = false;
     session.autoPauseTimer = undefined;
     session.pauseReasons.delete('auto');
-    session.captureStartVideoTime = session.currentTime;
-    this.reconcileCapture(session);
+    if (session.pauseReasons.size > 0) {
+      this.reconcileCapture(session);
+      return;
+    }
+    if (session.capturePaused) this.beginResume(session);
+    else this.reconcileCapture(session);
     void sendToTab(
       session.tabId,
       { type: 'playback.control', action: 'resume', reason: 'subtitles' },

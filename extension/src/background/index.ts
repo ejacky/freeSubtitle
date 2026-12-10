@@ -24,6 +24,7 @@ import type { SettingsView } from '../types';
 import { log } from '../lib/log';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { REALTIME_ASR_PROFILE } from '../lib/asr/realtime';
+import { TIMELINE_VERSION } from '../lib/capture-session';
 
 const offscreen = new OffscreenManager();
 const sessions = new SessionManager(offscreen);
@@ -166,6 +167,7 @@ async function handleMessage(
         promptVersion: PROMPT_VERSION,
         providerModel,
         asrProfile: REALTIME_ASR_PROFILE,
+        timelineVersion: TIMELINE_VERSION,
       });
       return {
         track: summary(track),

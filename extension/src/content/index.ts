@@ -34,6 +34,7 @@ function init(): void {
   let generation = 0;
   let overlay: SubtitleOverlay | null = null;
   let cachedTrack: import('../types').TrackCue[] | null = null;
+  let lastPaused = false;
 
   const registry = new VideoRegistry({
     onChange: (video, info) => {
@@ -51,6 +52,17 @@ function init(): void {
     },
     onTime: (info) => {
       if (!sessionStarted || !frameActive) return;
+      if (intent === 'live' && info.paused !== lastPaused) {
+        lastPaused = info.paused;
+        if (info.paused) {
+          overlay?.showPausedPlaceholder('已暂停，继续播放后生成字幕');
+        } else {
+          overlay?.clearPlaceholder();
+          if (intent === 'live' && info.currentTime >= 0 && !overlay?.hasCueAt(info.currentTime)) {
+            overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
+          }
+        }
+      }
       const video = registry.video;
       send({
         type: 'content.time',
@@ -65,8 +77,11 @@ function init(): void {
       generation++;
       overlay?.clearLive();
       overlay?.hideBuffer();
-      overlay?.showPlaceholder('正在生成字幕…');
-      send({ type: 'content.seek', generation, currentTime: registry.video?.currentTime ?? 0 });
+      const time = registry.video?.currentTime ?? 0;
+      if (!overlay?.hasCueAt(time)) {
+        overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
+      }
+      send({ type: 'content.seek', generation, currentTime: time });
     },
     onState: (info) => {
       if (!sessionStarted) return;
@@ -126,6 +141,12 @@ function init(): void {
     const video = registry.video;
     if (video) {
       overlay?.attach(video);
+      lastPaused = video.paused;
+      if (intent === 'live' && video.paused) {
+        overlay?.showPausedPlaceholder('已暂停，继续播放后生成字幕');
+      } else if (intent === 'live' && !overlay?.hasCueAt(video.currentTime)) {
+        overlay?.showPlaceholder('正在生成字幕…', '正在识别，请稍候…', 30_000);
+      }
       if (intent === 'live' && video.muted) video.muted = false;
       void video.play().catch(() => {
         overlay?.showNotice('请手动点击视频播放，再重试开始翻译', 6000);
@@ -139,6 +160,7 @@ function init(): void {
 
   function deactivateFrame(): void {
     frameActive = false;
+    lastPaused = false;
     overlay?.destroy();
     overlay = null;
   }
@@ -153,6 +175,7 @@ function init(): void {
         settings = message.settings;
         generation = 0;
         frameActive = false;
+        lastPaused = false;
         overlay?.destroy();
         overlay = null;
         cachedTrack = null;

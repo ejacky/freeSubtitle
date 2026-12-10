@@ -24,7 +24,7 @@ function connect(): void {
     });
     next.postMessage({ type: 'ready' });
     if (capture?.isActive) {
-      next.postMessage({ type: 'capture.started', tabId });
+      next.postMessage({ type: 'capture.started', tabId, epoch: capture.currentEpoch });
     }
   } catch {
     setTimeout(connect, 1500);
@@ -46,7 +46,7 @@ function handleCommand(message: OffscreenCommand): void {
       seq = 0;
       capture?.stop();
       capture = new TabAudioCapture({
-        onSegment: (wav, segment, generation) => {
+        onSegment: (wav, segment, generation, epoch) => {
           seq++;
           send({
             type: 'audio.segment',
@@ -57,16 +57,19 @@ function handleCommand(message: OffscreenCommand): void {
             t1: segment.t1,
             rms: segment.rms,
             generation,
+            epoch,
           });
         },
         onLevel: (rms) => send({ type: 'audio.level', tabId, rms }),
         onEnded: () => send({ type: 'capture.ended', tabId }),
         onError: (code, messageText) =>
           send({ type: 'capture.error', tabId, code, message: messageText }),
+        onPaused: (epoch) => send({ type: 'capture.paused', tabId, epoch }),
+        onResumed: (epoch) => send({ type: 'capture.resumed', tabId, epoch }),
       });
       void capture
-        .start(message.streamId, message.vad)
-        .then(() => send({ type: 'capture.started', tabId }))
+        .start(message.streamId, message.vad, message.epoch)
+        .then(() => send({ type: 'capture.started', tabId, epoch: message.epoch }))
         .catch((err) => {
           log('error', 'offscreen.capture_failed', { error: String(err) });
         });
@@ -80,7 +83,7 @@ function handleCommand(message: OffscreenCommand): void {
       capture?.pause();
       break;
     case 'capture.resume':
-      capture?.resume();
+      capture?.resume(message.epoch);
       break;
     case 'debug.status':
       send({

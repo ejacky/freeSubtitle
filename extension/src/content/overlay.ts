@@ -310,6 +310,17 @@ export class SubtitleOverlay {
     this.lastKey = '';
   }
 
+  hasCueAt(time: number): boolean {
+    return Boolean(this.findCue(time));
+  }
+
+  showPausedPlaceholder(text: string): void {
+    if (this.placeholderTimer) clearTimeout(this.placeholderTimer);
+    this.placeholderTimer = undefined;
+    this.placeholder = text;
+    this.lastKey = '';
+  }
+
   clearPlaceholder(): void {
     if (this.placeholderTimer) clearTimeout(this.placeholderTimer);
     this.placeholderTimer = undefined;

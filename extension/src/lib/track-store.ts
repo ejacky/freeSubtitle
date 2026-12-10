@@ -1,5 +1,6 @@
 import type { TrackCue, TrackRecord, TrackSummary } from '../types';
 import { trackProgress, usableProgress } from './media-key';
+import { TIMELINE_VERSION } from './capture-session';
 
 const DB_NAME = 'freeSubtitleTracks';
 const DB_VERSION = 1;
@@ -62,7 +63,7 @@ function normalize(record: TrackRecord): TrackRecord {
 
 export async function getTrack(
   mediaKey: string,
-  expected?: { promptVersion: number; providerModel?: string; asrProfile: string },
+  expected?: { promptVersion: number; providerModel?: string; asrProfile: string; timelineVersion: number },
 ): Promise<TrackRecord | null> {
   try {
     const db = await openDb();
@@ -75,10 +76,12 @@ export async function getTrack(
     if (!result) return null;
     const normalized = normalize(result);
     if (normalized.version !== 2) return null;
+    if (normalized.timelineVersion !== TIMELINE_VERSION) return null;
     if (expected) {
       if (normalized.promptVersion !== expected.promptVersion) return null;
       if ((normalized.providerModel ?? '') !== (expected.providerModel ?? '')) return null;
       if (normalized.asrProfile !== expected.asrProfile) return null;
+      if (normalized.timelineVersion !== expected.timelineVersion) return null;
     }
     return normalized;
   } catch {

@@ -14,6 +14,7 @@ function record(index: number, promptVersion = 1): TrackRecord {
   return {
     version: 2,
     asrProfile: REALTIME_ASR_PROFILE,
+    timelineVersion: 2,
     mediaKey: `m${index}`,
     pageUrl: 'https://example.test/watch',
     title: `t${index}`,
@@ -45,8 +46,15 @@ describe('track store', () => {
 
   it('ignores a track from another prompt version', async () => {
     await saveTrack(record(1, 1));
-    expect(await getTrack('m1', { promptVersion: 2, asrProfile: REALTIME_ASR_PROFILE })).toBeNull();
-    expect(await getTrack('m1', { promptVersion: 1, asrProfile: REALTIME_ASR_PROFILE })).not.toBeNull();
+    expect(await getTrack('m1', { promptVersion: 2, asrProfile: REALTIME_ASR_PROFILE, timelineVersion: 2 })).toBeNull();
+    expect(await getTrack('m1', { promptVersion: 1, asrProfile: REALTIME_ASR_PROFILE, timelineVersion: 2 })).not.toBeNull();
+  });
+
+  it('ignores tracks without the current timeline version', async () => {
+    const legacy = { ...record(4) } as unknown as Record<string, unknown>;
+    delete legacy.timelineVersion;
+    await saveTrack(legacy as unknown as TrackRecord);
+    expect(await getTrack('m4')).toBeNull();
   });
 
   it('ignores legacy version 1 tracks', async () => {
@@ -57,7 +65,7 @@ describe('track store', () => {
   it('ignores a track from another ASR profile', async () => {
     await saveTrack(record(3));
     expect(
-      await getTrack('m3', { promptVersion: 1, asrProfile: 'realtime-v2' }),
+      await getTrack('m3', { promptVersion: 1, asrProfile: 'realtime-v2', timelineVersion: 2 }),
     ).toBeNull();
   });
 });

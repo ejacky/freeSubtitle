@@ -46,6 +46,16 @@ describe('VadSegmenter', () => {
     expect(segment.t1).toBeGreaterThan(segment.t0);
   });
 
+  it('reset drops buffered state without emitting', () => {
+    const segments: unknown[] = [];
+    const vad = new VadSegmenter(CONFIG, (segment) => segments.push(segment));
+    vad.push(tone(2));
+    vad.reset();
+    vad.push(silence(1));
+    vad.flush();
+    expect(segments).toHaveLength(0);
+  });
+
   it('splits very long continuous speech', () => {
     const segments: unknown[] = [];
     const vad = new VadSegmenter(CONFIG, (segment) => segments.push(segment));

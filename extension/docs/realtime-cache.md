@@ -1,6 +1,6 @@
 # 实时与缓存设计
 
-适用版本：0.3.0
+适用版本：0.3.1
 
 本文说明 freeSubtitle 如何从当前播放位置抓音频、何时走实时、何时读缓存，以及字幕时间轴如何匹配。产品行为见 [product.md](product.md)。
 
@@ -57,7 +57,7 @@ cue.start = captureStartVideoTime + segment.t0
 cue.end   = captureStartVideoTime + segment.t1
 ```
 
-`captureStartVideoTime` 在启动/seek 后取当前 `video.currentTime`；`t0/t1` 是 VAD 段相对 capture 起点的时间。
+`captureStartVideoTime` 在启动/seek/capture 恢复后重锚，`0` 是合法锚点，`-1` 表示未锚定；`t0/t1` 是 VAD 段相对本次 capture 起点的时间。capture 每次 pause/resume 会递增 epoch，旧 epoch 段会被丢弃。
 
 ### 显示顺序
 
@@ -206,7 +206,7 @@ capture 只有在 reason 集合为空时 resume。
 
 | 现象 | 先看 |
 |---|---|
-| 字幕超前/滞后 | `captureStartVideoTime`、`generation`、seek 日志、角标时间 |
+| 字幕超前/滞后 | `captureStartVideoTime`、`generation`、`captureEpoch`、seek 日志、角标时间 |
 | 有缓存不显示 | `overlayVisible`、`currentCue`、mediaKey、track.status |
 | 音频 0% | capturePaused、pauseReasons、offscreen.active、streamActive |
 | 一直翻译中 | ASR 队列、in-flight、provider 错误 |

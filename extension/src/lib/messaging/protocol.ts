@@ -136,6 +136,8 @@ export interface SessionDebug {
   autoPaused?: boolean;
   userPaused?: boolean;
   captureStartVideoTime?: number;
+  timeKnown?: boolean;
+  captureEpoch?: number;
   capturePaused?: boolean;
   pauseReasons?: string[];
   generation?: number;
@@ -242,9 +244,10 @@ export type OffscreenCommand =
       streamId: string;
       generation: number;
       vad: VadConfig;
+      epoch: number;
     }
   | { type: 'capture.pause' }
-  | { type: 'capture.resume' }
+  | { type: 'capture.resume'; epoch: number }
   | { type: 'capture.stop' }
   | { type: 'debug.status' }
   | { type: 'capture.generation'; generation: number }
@@ -252,7 +255,9 @@ export type OffscreenCommand =
 
 export type OffscreenEvent =
   | { type: 'ready' }
-  | { type: 'capture.started'; tabId: number }
+  | { type: 'capture.started'; tabId: number; epoch: number }
+  | { type: 'capture.paused'; tabId: number; epoch: number }
+  | { type: 'capture.resumed'; tabId: number; epoch: number }
   | { type: 'capture.error'; tabId: number; code: string; message: string }
   | { type: 'capture.ended'; tabId: number }
   | { type: 'debug.status'; data: OffscreenDebug }
@@ -265,6 +270,7 @@ export type OffscreenEvent =
       t1: number;
       rms: number;
       generation: number;
+      epoch: number;
     }
   | { type: 'audio.level'; tabId: number; rms: number }
   | { type: 'ping' }

@@ -1,6 +1,6 @@
 # 排查指南
 
-适用版本：0.3.0
+适用版本：0.3.1
 
 ## 1. 打开诊断页
 
@@ -51,6 +51,8 @@
 | 角标缓存时间与 currentTime 差很多 | mediaKey 串视频、缓存匹配错、seek 未 rebase | `mediaKey`、`lastSeekFrom/To`、`captureStartVideoTime` |
 | 实时字幕整体超前/滞后 | captureStart 或 t0/t1 映射错 | `captureStartVideoTime`、`generation`、seek 日志 |
 | 缓存 cue 存在但 overlay 不显示 | overlay 未加载 track、当前时间在 gap | `overlayVisible`、`currentCue`、track.cues |
+| 暂停继续后整体前移 | capture 恢复未重锚/旧 epoch 段 | `captureStartVideoTime`、`captureEpoch`、`capture.resume` |
+| 多次快速暂停后缓存偏移 | <180ms 短暂停约 100ms 漂移会累积 | 诊断 anchor、`capture.resume`；清缓存重录 |
 | 字幕内容串到另一部视频 | 缓存 key 冲突 | `mediaKey`、pageUrl、duration、videoIndex |
 
 ### 处理

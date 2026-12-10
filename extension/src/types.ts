@@ -59,9 +59,22 @@ export interface TrackCue {
   status: 'pending' | 'ok' | 'failed' | 'source';
 }
 
+export interface AsrItem {
+  seq: number;
+  wav: ArrayBuffer;
+  t0: number;
+  t1: number;
+  generation: number;
+  controller: AbortController;
+  anchor: number;
+  start: number;
+  end: number;
+}
+
 export interface TrackRecord {
   version: 2;
   asrProfile: string;
+  timelineVersion: number;
   mediaKey: string;
   pageUrl: string;
   title: string;
@@ -96,6 +109,9 @@ export interface SessionStats {
   inputTokens: number;
   outputTokens: number;
   lastLatencyMs: number;
+  unanchoredCount: number;
+  staleSegmentCount: number;
+  selfHealedCount: number;
 }
 
 export interface ProviderRuntimeStatus {

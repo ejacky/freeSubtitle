@@ -1,0 +1,42 @@
+export const CAPTURE_UNANCHORED = -1;
+
+export interface SegmentWindow {
+  anchor: number;
+  start: number;
+  end: number;
+}
+
+export function isCaptureAnchored(anchor: number): boolean {
+  return Number.isFinite(anchor) && anchor >= 0;
+}
+
+export function reanchorValue(timeKnown: boolean, currentTime: number): number {
+  return timeKnown && Number.isFinite(currentTime) && currentTime >= 0
+    ? Math.max(0, currentTime)
+    : CAPTURE_UNANCHORED;
+}
+
+export function anchorCaptureTime(current: number, sample: number, timeKnown: boolean): number {
+  if (isCaptureAnchored(current)) return current;
+  return timeKnown && Number.isFinite(sample) && sample >= 0 ? Math.max(0, sample) : CAPTURE_UNANCHORED;
+}
+
+export function computeSegmentAnchor(currentTime: number, t1: number, timeKnown: boolean): number {
+  if (!timeKnown || !Number.isFinite(currentTime) || !Number.isFinite(t1) || t1 < 0) {
+    return CAPTURE_UNANCHORED;
+  }
+  return Math.max(0, currentTime - t1);
+}
+
+export function computeSegmentWindow(anchor: number, t0: number, t1: number): SegmentWindow | null {
+  if (!isCaptureAnchored(anchor) || !Number.isFinite(t0) || !Number.isFinite(t1) || t0 < 0 || t1 < 0) {
+    return null;
+  }
+  const start = Math.max(0, anchor + t0);
+  const end = Math.max(start + 0.1, anchor + t1);
+  return { anchor, start, end };
+}
+
+export function shouldAnchorFrame(activeFrameId: number | undefined, frameId: number): boolean {
+  return activeFrameId === undefined || activeFrameId === frameId;
+}
