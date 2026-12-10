@@ -4,6 +4,7 @@ import { secretFor } from '../settings/store';
 import { DeepLProvider } from './deepl';
 import { OpenAIChatProvider } from './openai-chat';
 import { OpenAIAsrProvider } from './openai-asr';
+import { sortByTranslationPriority } from './priority';
 import type { AsrProvider, ChatProvider } from './types';
 
 export interface ProviderBuild<T> {
@@ -57,4 +58,13 @@ export function buildProviders(settings: Settings, secrets: Secrets): BuiltProvi
 
 export function findProvider(settings: Settings, id: string): ProviderConfig | undefined {
   return [...settings.providers.translation, ...settings.providers.asr].find((p) => p.id === id);
+}
+
+/** Model string of the provider the automatic chain would pick first (diagnostics). */
+export function firstAvailableTranslationModel(
+  settings: Settings,
+  secrets: Secrets,
+): string | undefined {
+  const usable = buildProviders(settings, secrets).translation.filter((b) => !b.skippedReason);
+  return sortByTranslationPriority(usable)[0]?.config.model;
 }

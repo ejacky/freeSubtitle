@@ -71,6 +71,12 @@ export class ProviderHealthStore {
       if (entry.failures >= 3) entry.cooldownUntil = Date.now() + 60_000;
       return;
     }
+    if (kind === 'invalid') {
+      // One failed validation must not park the preferred provider for ~30 s
+      // and silently move the whole session to the fallback.
+      entry.cooldownUntil = Date.now() + 8_000;
+      return;
+    }
     if (kind === 'aborted') return;
     entry.cooldownUntil = Date.now() + 30_000;
   }

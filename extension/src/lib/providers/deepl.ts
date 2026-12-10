@@ -60,7 +60,7 @@ export class DeepLProvider implements ChatProvider {
         signal: req.signal,
       });
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if ((err as { name?: string } | null)?.name === 'AbortError') {
         throw new ProviderError('aborted', '请求已取消', { providerId: this.id, cause: err });
       }
       throw new ProviderError('network', 'DeepL 网络请求失败', {
@@ -125,14 +125,20 @@ export class DeepLProvider implements ChatProvider {
       });
     }
     if (res.status === 429) {
+      const retryAfterSeconds = Number(res.headers.get('retry-after'));
       return new ProviderError('rate', 'DeepL 请求过于频繁 (429)', {
         status: res.status,
         providerId: this.id,
         detail,
+        retryAfterMs: Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+          ? retryAfterSeconds * 1000
+          : undefined,
       });
     }
     if (res.status === 456) {
-      return new ProviderError('rate', 'DeepL 本月额度已用尽 (456)', {
+      // Quota exhaustion is not transient: a 60 s retry loop would just burn
+      // calls forever. Treat it as a long-lived configuration problem.
+      return new ProviderError('config', 'DeepL 本月额度已用尽 (456)', {
         status: res.status,
         providerId: this.id,
         detail,

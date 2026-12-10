@@ -2,6 +2,7 @@ import type { Cue } from '../../types';
 import { sleep } from '../retry';
 import type { ProviderBuild } from '../providers/registry';
 import { buildProviders } from '../providers/registry';
+import { sortByTranslationPriority } from '../providers/priority';
 import type {
   AsrProvider,
   ChatMessage,
@@ -141,21 +142,34 @@ export class TranslationService {
     // Live segments must have unique ids; otherwise one policy refusal would
     // put the provider in the per-cue blocked set for every future live line.
     const id = `live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const one = await this.translateOne({ id, start: 0, end: 0, text }, context, opts);
+    const deadline = Date.now() + (opts?.timeoutMs ?? this.settings.providers.timeoutMs);
+    const one = await this.translateOne({ id, start: 0, end: 0, text }, context, { ...opts, deadline });
     return one ?? { zh: '', status: 'failed' };
+  }
+
+  /** True when at least one translation provider is configured and not cooling down. */
+  hasUsableTranslation(): boolean {
+    return this.orderedChat().length > 0;
   }
 
   private async translateOne(
     cue: Cue,
     context: string[],
-    opts?: { signal?: AbortSignal; timeoutMs?: number },
+    opts?: { signal?: AbortSignal; timeoutMs?: number; deadline?: number },
   ): Promise<TranslatedResult | null> {
     const cached = await this.cached(cue.text, context);
     if (cached) return { zh: cached.zh, provider: cached.provider, status: 'ok' };
 
-    for (const build of this.orderedChat()) {
+    const chain = this.orderedChat();
+    for (let index = 0; index < chain.length; index++) {
+      const build = chain[index]!;
       const blockKey = `${cue.id}|${build.config.id}`;
       if (this.blocked.has(blockKey)) continue;
+      const remaining = opts?.deadline !== undefined ? opts.deadline - Date.now() : opts?.timeoutMs;
+      if (remaining !== undefined && remaining <= 0) break;
+      // Split the remaining budget across the providers still to be tried, so a
+      // hanging DeepL always leaves room for the OpenCode fallback.
+      const share = remaining !== undefined ? Math.floor(remaining / (chain.length - index)) : undefined;
 
       try {
         const { messages } = buildSingleMessages(cue.text, context);
@@ -167,7 +181,7 @@ export class TranslationService {
             sourceText: cue.text,
             context,
             signal: opts?.signal,
-            timeoutMs: opts?.timeoutMs,
+            timeoutMs: share,
           });
           this.addUsage(usage, Date.now() - startedAt);
           const cleaned = stripThinkBlocks(text);
@@ -210,17 +224,24 @@ export class TranslationService {
         throw new BatchFailure(false, '译文校验失败');
       } catch (err) {
         this.noteFailure(build.config, err, [cue]);
-        if (err instanceof PE && err.kind === 'aborted') return null;
+        // Only a caller/session cancellation stops the chain; a provider-side
+        // timeout must fall through to the next provider.
+        if (err instanceof PE && err.kind === 'aborted') {
+          const canceled = Boolean(opts?.signal?.aborted) || this.sessionAbort.signal.aborted;
+          if (canceled) return null;
+        }
       }
     }
     return null;
   }
 
   private orderedChat(): ProviderBuild<ChatProvider>[] {
-    const selected = this.settings.translationProvider;
-    return this.built.translation.filter(
-      (b) => b.config.id === selected && !b.skippedReason && this.health.isAvailable(b.config.id),
+    // Automatic chain: DeepL first, OpenCode Go as the fallback. A missing key
+    // shows up as skippedReason, a failing provider as a health cooldown.
+    const usable = this.built.translation.filter(
+      (b) => !b.skippedReason && this.health.isAvailable(b.config.id),
     );
+    return sortByTranslationPriority(usable);
   }
 
   private noteFailure(config: ProviderConfig, err: unknown, cues: Cue[]): void {
@@ -410,7 +431,9 @@ export class TranslationService {
     if (!this.settings.cache.enabled) return null;
     const key = await makeCacheKey({
       version: PROMPT_VERSION,
-      provider: this.settings.translationProvider,
+      // Cache namespace is provider-agnostic: the chain may answer with either
+      // provider, and switching must not invalidate previously translated text.
+      provider: 'auto',
       targetLang: this.settings.pipeline.targetLang,
       source: text,
       context,
@@ -427,7 +450,7 @@ export class TranslationService {
     if (!this.settings.cache.enabled) return;
     const key = await makeCacheKey({
       version: PROMPT_VERSION,
-      provider: this.settings.translationProvider,
+      provider: 'auto',
       targetLang: this.settings.pipeline.targetLang,
       source: text,
       context,

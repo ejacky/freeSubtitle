@@ -55,7 +55,8 @@ describe('DeepLProvider', () => {
   });
 
   it('maps quota/auth/rate errors', async () => {
-    for (const [status, kind] of [[456, 'rate'], [403, 'auth'], [429, 'rate'], [500, 'transient']] as const) {
+    // 456 (monthly quota exhausted) is not recoverable by waiting a minute.
+    for (const [status, kind] of [[456, 'config'], [403, 'auth'], [429, 'rate'], [500, 'transient']] as const) {
       vi.stubGlobal('fetch', vi.fn(async () => json({ message: 'error' }, status)));
       const provider = new DeepLProvider(config, 'key');
       await expect(

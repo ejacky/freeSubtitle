@@ -23,6 +23,7 @@ export const DEFAULT_TRANSLATION_PROVIDERS: ProviderConfig[] = [
     baseUrl: 'https://api-free.deepl.com',
     model: 'deepl',
     apiKeyStorageKey: 'deepl',
+    validationProfile: 'mt',
     skipRefusalCheck: true,
     enabled: true,
   },
@@ -83,8 +84,9 @@ export function mergeSettings(stored: unknown): Settings {
   const merged: Settings = {
     ...base,
     ...s,
-    translationProvider:
-      s.translationProvider === 'opencode-deepseek' ? 'opencode-deepseek' : 'deepl',
+    // Deprecated field: provider choice is automatic now. Keep it normalised so
+    // old settings still validate and round-trip.
+    translationProvider: 'deepl',
     pipeline: { targetLang: 'zh-CN' },
     output: { ...base.output, ...(s.output ?? {}) },
     providers: {

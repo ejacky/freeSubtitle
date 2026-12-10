@@ -24,6 +24,7 @@ export interface ProviderConfig {
 
 export interface Settings {
   version: 3;
+  /** @deprecated 翻译服务自动选择（DeepL 优先，回落 OpenCode Go）；字段仅保留读写兼容。 */
   translationProvider: 'opencode-deepseek' | 'deepl';
   pipeline: {
     targetLang: 'zh-CN';

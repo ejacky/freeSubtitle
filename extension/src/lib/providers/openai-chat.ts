@@ -74,7 +74,7 @@ export class OpenAIChatProvider implements ChatProvider {
         signal: req.signal,
       });
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if ((err as { name?: string } | null)?.name === 'AbortError') {
         throw new ProviderError('aborted', '请求已取消', { providerId: this.id, cause: err });
       }
       throw new ProviderError('network', '网络请求失败', {
@@ -162,7 +162,7 @@ export class OpenAIChatProvider implements ChatProvider {
       yield { done: true, usage };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if ((err as { name?: string } | null)?.name === 'AbortError') {
         throw new ProviderError('aborted', '请求已取消', { providerId: this.id, cause: err });
       }
       throw new ProviderError('transient', '读取流式响应失败', {
