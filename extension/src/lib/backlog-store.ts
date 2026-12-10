@@ -111,6 +111,21 @@ async function pruneOverflow<T extends { createdAt: number }>(
   return evicted;
 }
 
+/** Deletes rows past TTL so they neither occupy the budget nor keep the alarm alive. */
+async function deleteExpired(db: IDBDatabase, storeName: string): Promise<void> {
+  const tx = db.transaction(storeName, 'readwrite');
+  const index = tx.objectStore(storeName).index('createdAt');
+  const cutoff = Date.now() - TTL_MS;
+  const request = index.openCursor(IDBKeyRange.upperBound(cutoff));
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) return;
+    cursor.delete();
+    cursor.continue();
+  };
+  await done(tx);
+}
+
 export async function saveSegment(job: SegmentJob): Promise<{ evicted: SegmentJob[] }> {
   const db = await openDb();
   const tx = db.transaction(SEGMENTS, 'readwrite');
@@ -131,12 +146,20 @@ export async function saveTranslation(job: TranslationJob): Promise<void> {
 export async function listSegments(limit = 10): Promise<SegmentJob[]> {
   try {
     const db = await openDb();
+    await deleteExpired(db, SEGMENTS);
     const tx = db.transaction(SEGMENTS, 'readonly');
-    const rows = await all<SegmentJob>(tx.objectStore(SEGMENTS));
-    return rows
-      .filter((row) => Date.now() - row.createdAt <= TTL_MS)
-      .sort((a, b) => a.createdAt - b.createdAt)
-      .slice(0, limit);
+    const index = tx.objectStore(SEGMENTS).index('createdAt');
+    return await new Promise<SegmentJob[]>((resolve, reject) => {
+      const rows: SegmentJob[] = [];
+      const request = index.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor || rows.length >= limit) return resolve(rows);
+        rows.push(cursor.value as SegmentJob);
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error);
+    });
   } catch {
     return [];
   }
@@ -145,13 +168,22 @@ export async function listSegments(limit = 10): Promise<SegmentJob[]> {
 export async function listTranslations(limit = 10): Promise<TranslationJob[]> {
   try {
     const db = await openDb();
+    await deleteExpired(db, TRANSLATIONS);
     const tx = db.transaction(TRANSLATIONS, 'readonly');
-    const rows = await all<TranslationJob>(tx.objectStore(TRANSLATIONS));
-    const now = Date.now();
-    return rows
-      .filter((row) => Date.now() - row.createdAt <= TTL_MS && row.nextAttemptAt <= now)
-      .sort((a, b) => a.createdAt - b.createdAt)
-      .slice(0, limit);
+    const index = tx.objectStore(TRANSLATIONS).index('createdAt');
+    return await new Promise<TranslationJob[]>((resolve, reject) => {
+      const rows: TranslationJob[] = [];
+      const now = Date.now();
+      const request = index.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor || rows.length >= limit) return resolve(rows);
+        const row = cursor.value as TranslationJob;
+        if (row.nextAttemptAt <= now) rows.push(row);
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error);
+    });
   } catch {
     return [];
   }
@@ -175,11 +207,32 @@ export async function backlogCounts(): Promise<{ segments: number; translations:
   try {
     const db = await openDb();
     const tx = db.transaction([SEGMENTS, TRANSLATIONS], 'readonly');
-    const segs = await all(tx.objectStore(SEGMENTS));
-    const trans = await all(tx.objectStore(TRANSLATIONS));
-    return { segments: segs.length, translations: trans.length };
+    const [segments, translations] = await Promise.all([
+      new Promise<number>((resolve, reject) => {
+        const req = tx.objectStore(SEGMENTS).count();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      }),
+      new Promise<number>((resolve, reject) => {
+        const req = tx.objectStore(TRANSLATIONS).count();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      }),
+    ]);
+    return { segments, translations };
   } catch {
     return { segments: 0, translations: 0 };
+  }
+}
+
+/** Removes TTL-expired rows. Runs on the backfill tick, not on every popup poll. */
+export async function pruneExpiredBacklog(): Promise<void> {
+  try {
+    const db = await openDb();
+    await deleteExpired(db, SEGMENTS);
+    await deleteExpired(db, TRANSLATIONS);
+  } catch {
+    // best effort
   }
 }
 

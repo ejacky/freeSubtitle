@@ -20,6 +20,7 @@ import { getTrack, summary } from '../lib/track-store';
 import { trackWriters } from '../lib/track-writer-registry';
 import { LivePipeline, type PipelineTask } from '../lib/live-pipeline';
 import { saveSegment, saveTranslation } from '../lib/backlog-store';
+import { syncBackfillAlarm } from './backfill';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
 import { selectFrame } from '../lib/frame-selection';
@@ -127,7 +128,7 @@ export class SessionManager {
     }
 
     const sessionId = crypto.randomUUID();
-    if (mediaKey) {
+    if (mediaKey && intent === 'live') {
       // The background backfill may still hold this key after a tick started.
       const free = await trackWriters.waitFree(mediaKey);
       if (!free || !trackWriters.claim(mediaKey, sessionId)) {
@@ -344,7 +345,10 @@ export class SessionManager {
     // is delivered as audio.segment before the ack, and a null session would
     // drop it.
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 500);
+      const timer = setTimeout(() => {
+        session.flushWaiter = undefined;
+        resolve();
+      }, 500);
       session.flushWaiter = () => {
         clearTimeout(timer);
         session.flushWaiter = undefined;
@@ -359,22 +363,26 @@ export class SessionManager {
       new Promise<void>((resolve) => setTimeout(resolve, 500)),
     ]);
     const pending = session.pipeline.pendingTasks();
+    const persisted: Array<Promise<void>> = [];
     if (pending.length > 0) {
       log('info', 'session.pending_segments', { count: pending.length });
-      for (const task of pending) this.persistSegment(session, task);
+      for (const task of pending) persisted.push(this.persistSegment(session, task));
     }
     for (const cue of session.track?.cues ?? []) {
       if (cue.status !== 'ok' && cue.zh.trim() === '') {
-        this.persistTranslation(
+        persisted.push(this.persistTranslation(
           session,
           cue.id,
           cue.src,
           cue.start,
           cue.end,
           cue.status === 'failed' ? 'failed' : 'pending',
-        );
+        ));
       }
     }
+    // Finish the backlog writes (and the gaps they may add) before the final
+    // flush, otherwise the eviction windows can be lost with the session.
+    await Promise.allSettled(persisted);
     session.pipeline.close();
     await this.writer.flushNow(session.mediaKey);
     this.writer.setActiveMediaKey(undefined);
@@ -396,6 +404,8 @@ export class SessionManager {
     this.closeTimer = setTimeout(() => {
       if (!this.session) void this.offscreen.close();
     }, 4000);
+    // Every stop path (popup, tab close, capture ended) must arm the backfill.
+    void syncBackfillAlarm();
   }
 
   applySettings(settings: Settings, secrets: Secrets): void {
@@ -781,11 +791,11 @@ export class SessionManager {
       onTranslateSpill: (task, text) =>
         {
           log('warn', 'pipeline.spill_translate', { seq: task.seq, chars: text.length });
-          this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end);
+        void this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end);
         },
-      onAsrFailure: (task) => this.persistSegment(session, task),
+      onAsrFailure: (task) => void this.persistSegment(session, task),
       onTranslateFailure: (task, text) =>
-        this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end),
+        void this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end),
     });
   }
 
@@ -821,7 +831,7 @@ export class SessionManager {
     session.stats.translatedCues++;
     session.state = status === 'failed' ? 'degraded' : 'running';
     if (status === 'failed') {
-      this.persistTranslation(session, id, text, task.start, task.end);
+      void this.persistTranslation(session, id, text, task.start, task.end);
     } else {
       this.maybeComplete(session);
     }
@@ -834,9 +844,10 @@ export class SessionManager {
   }
 
   /** Stores a segment for the background recognizer (only when a track exists). */
-  private persistSegment(session: Session, task: PipelineTask): void {
+  private async persistSegment(session: Session, task: PipelineTask): Promise<void> {
     if (!session.mediaKey || !session.track || !task.persist) return;
-    void saveSegment({
+    try {
+      const { evicted } = await saveSegment({
       id: `${task.start.toFixed(2)}-${task.end.toFixed(2)}`,
       mediaKey: session.mediaKey,
       timelineVersion: TIMELINE_VERSION,
@@ -847,8 +858,8 @@ export class SessionManager {
       wav: task.wav,
       attempts: 0,
       createdAt: Date.now(),
-    }).then(({ evicted }) => {
-      if (!session.track || evicted.length === 0) return;
+      });
+      if (!session.track || evicted.length === 0 || this.session !== session) return;
       // The budget evicted older audio: record the lost windows so a later pass
       // can explain/fill them.
       for (const row of evicted) {
@@ -856,30 +867,36 @@ export class SessionManager {
         session.track.gaps = [...(session.track.gaps ?? []), { start: row.start, end: row.end }];
       }
       this.writer.markDirty(session.track);
-    }).catch(() => undefined);
+    } catch {
+      // best effort
+    }
   }
 
   /** Queues one cue for background re-translation. */
-  private persistTranslation(
+  private async persistTranslation(
     session: Session,
     cueId: string,
     text: string,
     start: number,
     end: number,
     state: 'pending' | 'failed' = 'pending',
-  ): void {
+  ): Promise<void> {
     if (!session.mediaKey || !session.track) return;
-    void saveTranslation({
-      cueId,
-      mediaKey: session.mediaKey,
-      text,
-      start,
-      end,
-      state,
-      attempts: 0,
-      nextAttemptAt: 0,
-      createdAt: Date.now(),
-    }).catch(() => undefined);
+    try {
+      await saveTranslation({
+        cueId,
+        mediaKey: session.mediaKey,
+        text,
+        start,
+        end,
+        state,
+        attempts: 0,
+        nextAttemptAt: 0,
+        createdAt: Date.now(),
+      });
+    } catch {
+      // best effort
+    }
   }
 
   private maybeComplete(session: Session): void {

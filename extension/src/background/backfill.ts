@@ -8,7 +8,10 @@ import {
   deleteTranslation,
   listSegments,
   listTranslations,
+  pruneExpiredBacklog,
+  saveSegment,
   saveTranslation,
+  type SegmentJob,
 } from '../lib/backlog-store';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { REALTIME_ASR_PROFILE } from '../lib/asr/realtime';
@@ -19,7 +22,8 @@ export const BACKFILL_ALARM = 'fs-backfill';
 
 /** Module-level service so provider health/cooldown survives across ticks. */
 let service: TranslationService | null = null;
-const BACKFILL_TIMEOUT_MS = 15_000;
+/** Kept well under the tick budget so one slow call cannot starve the pass. */
+const BACKFILL_TIMEOUT_MS = 8_000;
 
 export function refreshBackfillService(): void {
   service = null;
@@ -53,17 +57,21 @@ async function expectedTrackParams() {
  */
 export async function runBackfillTick(budgetMs = 15_000): Promise<{ translated: number; recognized: number }> {
   const deadline = Date.now() + budgetMs;
+  await pruneExpiredBacklog();
   const expected = await expectedTrackParams();
   let translated = 0;
   let recognized = 0;
 
   for (const job of await listTranslations(3)) {
     if (Date.now() > deadline) break;
+    if (!providerUsable(await getService())) break;
     if (!trackWriters.claim(job.mediaKey, 'backfill')) continue;
     try {
       const track = await getTrack(job.mediaKey, expected);
       if (!track) {
-        await deleteTranslation(job.mediaKey, job.cueId);
+        // Could be a transient read error or a settings change; keep retrying a
+        // few times instead of dropping the work.
+        await retryLater(job, job.state);
         continue;
       }
       const cue = track.cues.find((item) => item.id === job.cueId);
@@ -89,16 +97,20 @@ export async function runBackfillTick(budgetMs = 15_000): Promise<{ translated: 
     }
   }
 
-  for (const job of await listSegments(1)) {
+  for (const job of await listSegments(5)) {
     if (Date.now() > deadline) break;
     if (!trackWriters.claim(job.mediaKey, 'backfill')) continue;
     try {
       const track = await getTrack(job.mediaKey, expected);
       if (!track) {
-        await deleteSegment(job.mediaKey, job.id);
+        if (job.attempts + 1 >= 3) await deleteSegment(job.mediaKey, job.id);
+        else await saveSegmentAttempt(job);
         continue;
       }
       const svc = await getService();
+      if (!providerUsable(svc)) {
+        continue;
+      }
       const result = await svc.transcribe(job.wav, { language: 'ja' });
       if (!result || !result.text.trim()) {
         await deleteSegment(job.mediaKey, job.id);
@@ -134,7 +146,9 @@ export async function runBackfillTick(budgetMs = 15_000): Promise<{ translated: 
       // Filled windows no longer count as gaps.
       if (track.gaps?.length) {
         track.gaps = track.gaps.filter(
-          (gap) => Math.min(gap.end, job.end) - Math.max(gap.start, job.start) < (job.end - job.start) * 0.6,
+          (gap) =>
+            Math.min(gap.end, job.end) - Math.max(gap.start, job.start) <
+            (gap.end - gap.start) * 0.6,
         );
       }
       if (track.endedAt && track.cues.length > 0) track.status = 'complete';
@@ -166,6 +180,20 @@ async function retryLater(
     attempts,
     nextAttemptAt: Date.now() + Math.min(60_000, 2_000 * attempts),
   });
+}
+
+async function saveSegmentAttempt(job: SegmentJob): Promise<void> {
+  await saveSegment({ ...job, attempts: job.attempts + 1 });
+}
+
+/** False when no translation provider can run (missing key / disabled / in cooldown). */
+function providerUsable(svc: TranslationService): boolean {
+  try {
+    const statuses = svc.getProviderStatuses();
+    return statuses.some((status) => status.ok !== false && !status.lastError);
+  } catch {
+    return false;
+  }
 }
 
 /** Creates the periodic alarm when there is work; clears it when drained. */

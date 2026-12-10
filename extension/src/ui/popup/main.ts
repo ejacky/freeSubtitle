@@ -117,7 +117,7 @@ function render(): void {
   } else if (partial) {
     statusDot.classList.add('warn');
     statusText.textContent = `已有部分缓存（${Math.round((track?.progress ?? 0) * 100)}%）`;
-    detail.textContent = '立即播放已有缓存，不再抓音频；缺失部分由后台补全。';
+    detail.textContent = '立即播放已有缓存，不再抓音频；已入库的缺失片段由后台补全。';
     startBtn.textContent = `播放中文字幕（已有 ${usable}%）`;
     cacheCard.hidden = false;
     cacheTitle.textContent = `部分缓存 · ${track?.cues ?? 0} 条`;

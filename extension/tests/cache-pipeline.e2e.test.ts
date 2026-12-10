@@ -30,7 +30,7 @@ vi.mock('../src/lib/translate/service', () => ({
     }
 
     getProviderStatuses() {
-      return [];
+      return [{ id: 'mock', label: 'Mock', ok: true }];
     }
 
     updateSettings() {
