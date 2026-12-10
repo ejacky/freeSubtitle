@@ -112,14 +112,7 @@ export class TabAudioCapture {
       this.captureCtx = await this.createCaptureContext();
       const captureSource = this.captureCtx.createMediaStreamSource(this.stream);
 
-      this.vad = new VadSegmenter(vadConfig, (segment) => {
-        const wav = encodeWav(segment.samples);
-        this.segmentCount++;
-        this.lastSegmentBytes = wav.byteLength;
-        this.lastT0 = segment.t0;
-        this.lastT1 = segment.t1;
-        this.callbacks.onSegment(wav, segment, this.generation, this.epoch);
-      });
+      this.vad = this.createSegmenter(vadConfig);
 
       let connected = false;
       try {
@@ -219,12 +212,25 @@ export class TabAudioCapture {
     this.paused = false;
     this.epoch = epoch;
     if (this.vadConfig) {
-      this.vad = new VadSegmenter(this.vadConfig, (segment) => {
-        const wav = encodeWav(segment.samples);
-        this.callbacks.onSegment(wav, segment, this.generation, this.epoch);
-      });
+      this.vad = this.createSegmenter(this.vadConfig);
     }
     this.callbacks.onResumed(this.epoch);
+  }
+
+  /**
+   * Shared by start() and resume(): generation/epoch are read at emit time (a
+   * seek must not leave stale ids) and the debug counters keep advancing across
+   * pauses so the diagnosis page does not freeze.
+   */
+  private createSegmenter(config: VadConfig): VadSegmenter {
+    return new VadSegmenter(config, (segment) => {
+      const wav = encodeWav(segment.samples);
+      this.segmentCount++;
+      this.lastSegmentBytes = wav.byteLength;
+      this.lastT0 = segment.t0;
+      this.lastT1 = segment.t1;
+      this.callbacks.onSegment(wav, segment, this.generation, this.epoch);
+    });
   }
 
   private async createCaptureContext(): Promise<AudioContext> {
