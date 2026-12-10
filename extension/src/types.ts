@@ -129,8 +129,6 @@ export interface SessionView {
   startedAt?: number;
   intent?: SessionIntent;
   track?: TrackSummary;
-  autoPaused?: boolean;
-  buffering?: boolean;
 }
 
 export interface Notice {

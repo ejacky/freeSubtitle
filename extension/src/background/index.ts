@@ -191,9 +191,6 @@ async function handleMessage(
       await clearBacklog(message.mediaKey);
       return { ok: true };
     }
-    case 'playback.continue':
-      sessions.continuePlayback();
-      return { ok: true };
     case 'backlog.summary':
       return backlogCounts();
     case 'diagnostics.get': {

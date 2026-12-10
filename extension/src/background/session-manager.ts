@@ -55,7 +55,6 @@ interface Session {
   track?: TrackRecord;
   currentTime: number;
   lastTime: number;
-  paused: boolean;
   generation: number;
   audioActive: boolean;
   audioLevel: number;
@@ -77,14 +76,10 @@ interface Session {
   /** A segment already ran on a 0-based clock; never anchor from a late sample. */
   untimed: boolean;
   captureEpoch: number;
-  pauseReasons: Set<'user' | 'auto' | 'seek' | 'buffer'>;
+  pauseReasons: Set<'user' | 'seek' | 'buffer'>;
   capturePaused: boolean;
   capturePauseTimer?: ReturnType<typeof setTimeout>;
-  autoPaused: boolean;
   userPaused: boolean;
-  autoPauseUsed: boolean;
-  lagSince: number;
-  autoPauseTimer?: ReturnType<typeof setTimeout>;
   lastSeekFrom?: number;
   lastSeekTo?: number;
   lastSeekAt?: number;
@@ -154,7 +149,6 @@ export class SessionManager {
       topPageUrl,
       currentTime: 0,
       lastTime: 0,
-      paused: false,
       generation: 0,
       audioActive: intent === 'live',
       audioLevel: 0,
@@ -185,10 +179,7 @@ export class SessionManager {
       captureEpoch: 0,
       pauseReasons: new Set(),
       capturePaused: false,
-      autoPaused: false,
       userPaused: false,
-      autoPauseUsed: false,
-      lagSince: 0,
       audioLevelHistory: [],
     };
     this.session = session;
@@ -271,7 +262,7 @@ export class SessionManager {
 
         session.noAudioTimer = setTimeout(() => {
           if (this.session !== session || !session.audioActive) return;
-          if (session.userPaused || session.autoPaused) return;
+          if (session.userPaused) return;
           if (Date.now() - session.lastAudibleAt > 8000 && session.audioLevel < 0.002) {
             session.noAudioNotified = true;
             session.detail = '未检测到音频：视频可能静音或没有音轨';
@@ -389,7 +380,6 @@ export class SessionManager {
     if (session.audioTimer) clearTimeout(session.audioTimer);
     if (session.fallbackTimer) clearTimeout(session.fallbackTimer);
     if (session.noAudioTimer) clearTimeout(session.noAudioTimer);
-    if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
     if (session.capturePauseTimer) clearTimeout(session.capturePauseTimer);
     session.pauseReasons.clear();
     session.service.stop();
@@ -430,8 +420,6 @@ export class SessionManager {
       audioLevel: session.audioLevel,
       startedAt: session.startedAt,
       track: session.track ? summary(session.track) : undefined,
-      autoPaused: session.autoPaused,
-      buffering: session.autoPaused,
     };
   }
 
@@ -449,7 +437,6 @@ export class SessionManager {
       asrInFlight: session.pipeline.stats().asrInFlight,
       translateQueue: session.pipeline.stats().translateQueue,
       pipeline: session.pipeline.stats(),
-      autoPaused: session.autoPaused,
       userPaused: session.userPaused,
       captureStartVideoTime: session.captureStartVideoTime,
       timeKnown: session.timeKnown,
@@ -468,14 +455,6 @@ export class SessionManager {
       providers: session.service.getProviderStatuses(),
       track: session.track ? summary(session.track) : undefined,
     };
-  }
-
-  continuePlayback(): void {
-    const session = this.session;
-    if (!session || !session.autoPaused) return;
-    if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
-    session.autoPauseTimer = undefined;
-    this.resumeAfterAutoPause(session);
   }
 
   handleContentMessage(message: Record<string, unknown>, sender: chrome.runtime.MessageSender): void {
@@ -946,21 +925,16 @@ export class SessionManager {
       session.currentTime = currentTime;
       session.lastTime = currentTime;
     }
-    session.paused = paused;
-    session.userPaused = paused && !session.autoPaused;
-    if (paused && !session.autoPaused) session.pauseReasons.add('user');
+    session.userPaused = paused;
+    if (paused) session.pauseReasons.add('user');
     else session.pauseReasons.delete('user');
     if (didSeek) {
-      session.autoPaused = false;
-      session.pauseReasons.delete('auto');
       session.captureStartVideoTime = currentTime;
       session.timeKnown = true;
       session.lastSeekTo = currentTime;
-      session.lagSince = 0;
     }
     this.reconcileCapture(session);
     if (rate > 1.6 && session.audioActive) this.setDetail(session, `当前 ${rate.toFixed(1)}x 倍速，语音识别质量可能下降`);
-    this.maybeAutoPause(session);
   }
 
   private handleSeek(session: Session, newTime?: number): void {
@@ -968,10 +942,6 @@ export class SessionManager {
       log('debug', 'seek.noop', { from: session.currentTime, to: newTime, generation: session.generation });
       return;
     }
-    if (session.autoPauseTimer) clearTimeout(session.autoPauseTimer);
-    session.autoPauseTimer = undefined;
-    session.autoPaused = false;
-    session.pauseReasons.delete('auto');
     session.pauseReasons.delete('seek');
     const from = session.currentTime;
     session.lastSeekFrom = from;
@@ -1039,79 +1009,6 @@ export class SessionManager {
       capturePaused: false,
       at: session.currentTime,
     });
-  }
-
-  private maybeAutoPause(session: Session): void {
-    if (
-      session.intent !== 'live' ||
-      !session.settings.ui.autoPause ||
-      session.autoPaused ||
-      session.userPaused ||
-      session.autoPauseUsed ||
-      session.paused
-    ) {
-      session.lagSince = 0;
-      return;
-    }
-    const asr = session.pipeline.stats();
-    if (asr.asrQueue === 0 && asr.asrInFlight === 0) {
-      session.lagSince = 0;
-      return;
-    }
-    if (!isCaptureAnchored(session.captureStartVideoTime)) {
-      session.lagSince = 0;
-      return;
-    }
-    const frontier = Math.max(
-      session.captureStartVideoTime,
-      ...(session.track?.cues ?? [])
-        .filter((cue) => cue.end > session.captureStartVideoTime)
-        .map((cue) => cue.end),
-    );
-    const lag = session.currentTime - frontier;
-    if (lag <= 2.5) {
-      session.lagSince = 0;
-      return;
-    }
-    if (!session.lagSince) {
-      session.lagSince = Date.now();
-      return;
-    }
-    if (Date.now() - session.lagSince < 1500) return;
-
-    session.autoPaused = true;
-    session.autoPauseUsed = true;
-    session.lagSince = 0;
-    session.pauseReasons.add('auto');
-    this.reconcileCapture(session);
-    void sendToTab(
-      session.tabId,
-      { type: 'playback.control', action: 'pause', reason: 'subtitles' },
-      session.activeFrameId,
-    ).catch(() => undefined);
-    this.setDetail(session, '字幕生成落后，已暂停；5 秒后自动继续');
-    session.autoPauseTimer = setTimeout(() => {
-      if (this.session === session) this.resumeAfterAutoPause(session);
-    }, 5000);
-  }
-
-  private resumeAfterAutoPause(session: Session): void {
-    if (!session.autoPaused) return;
-    session.autoPaused = false;
-    session.autoPauseTimer = undefined;
-    session.pauseReasons.delete('auto');
-    if (session.pauseReasons.size > 0) {
-      this.reconcileCapture(session);
-      return;
-    }
-    if (session.capturePaused) this.beginResume(session);
-    else this.reconcileCapture(session);
-    void sendToTab(
-      session.tabId,
-      { type: 'playback.control', action: 'resume', reason: 'subtitles' },
-      session.activeFrameId,
-    ).catch(() => undefined);
-    this.setDetail(session, '继续播放，字幕可能落后');
   }
 
   private async send(session: Session, message: BackgroundToContent): Promise<unknown> {

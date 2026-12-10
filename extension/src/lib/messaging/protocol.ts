@@ -60,7 +60,6 @@ export type UiToBackground =
   | { type: 'cache.clear' }
   | { type: 'track.lookup'; tabId: number }
   | { type: 'track.clear'; mediaKey?: string }
-  | { type: 'playback.continue' }
   | { type: 'backlog.summary' }
   | { type: 'diagnostics.get' }
   | { type: 'logs.get' };
@@ -81,7 +80,6 @@ export type BackgroundToContent =
   | { type: 'subtitles.live'; lines: LiveLine[] }
   | { type: 'subtitles.clear' }
   | { type: 'subtitles.track'; cues: TrackCue[] }
-  | { type: 'playback.control'; action: 'pause' | 'resume'; reason: string }
   | { type: 'notice'; notice: Notice }
   | { type: 'settings.updated'; settings: Settings };
 
@@ -143,7 +141,6 @@ export interface SessionDebug {
     dropped: number;
     spilled: number;
   };
-  autoPaused?: boolean;
   userPaused?: boolean;
   captureStartVideoTime?: number;
   timeKnown?: boolean;
