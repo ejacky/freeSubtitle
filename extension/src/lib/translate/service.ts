@@ -261,6 +261,9 @@ export class TranslationService {
   ): Promise<{ text: string; usage?: ChatUsage; meta: ChatMeta }> {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (extra?.signal?.aborted) {
+        throw new PE('aborted', '请求已取消');
+      }
       const controller = new AbortController();
       const timeout = setTimeout(
         () => controller.abort(),

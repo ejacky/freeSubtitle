@@ -42,7 +42,7 @@ video.currentTime
   │     └─ offscreen：16 kHz PCM → VAD → WAV → base64
   │
   ├─ Groq Whisper（日语）
-  │     └─ 原文先上屏（实时 · 翻译中）
+  │     └─ 翻译完成后中文上屏（原文不再单独上屏）
   │
   ├─ DeepL（默认）/ OpenCode Go（日语→中文）
   │     └─ 同一 id 更新中文（实时）
@@ -61,10 +61,10 @@ cue.end   = captureStartVideoTime + segment.t1
 
 ### 显示顺序
 
-1. ASR 原文先显示，状态 `pending`；
+1. ASR 完成即写 `pending` cue（缓存有内容），但**不推原文到 overlay**；
 2. 翻译完成，同一 cue id 更新中文；
 3. 翻译失败时保留原文，中文为空/未翻译；
-4. 角标显示 `实时` 或 `实时 · 翻译中`。
+4. 角标显示 `实时`；翻译失败的中文为空，不推送，留给后台补全。
 
 ## 4. 缓存即时匹配
 
@@ -196,7 +196,9 @@ capture 只有在 reason 集合为空时 resume。
 | tabCapture 失败 | 显示 getUserMedia 错误；不进入正常会话 |
 | DRM | 提示不支持 |
 | ASR 失败 | 状态 degraded；原文缺省，提示检查 Groq |
-| 翻译失败 | 保留原文；中文未翻译/翻译中 |
+| 翻译失败 | 保留原文写入 cue（`failed`），实时不推送；后台补全待接入（当前为止仍可能停在未翻译） |
+| ASR/翻译队列溢出 | 暂存内存溢出队列（上限 128），不丢段；落盘 backlog 尚未接入 |
+| 实时翻译超时 | 单次 5 s，超时标 `failed`、不再重试；第二遍仍是原文 |
 | complete 当前位置无 cue | 缺口，不补 |
 | partial 当前位置无 cue | 从当前位置 live 补 |
 | 缓存 key 不匹配 | 视为无缓存 |

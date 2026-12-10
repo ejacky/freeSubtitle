@@ -216,6 +216,8 @@ function cloneRecord(record: TrackRecord): TrackRecord {
 
 function overlapRatio(a: { start: number; end: number }, b: { start: number; end: number }): number {
   const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start);
-  const span = Math.min(a.end - a.start, b.end - b.start);
+  // Measured against the *new* cue, so a short translated cue inside a long new
+  // segment does not make the whole segment look covered.
+  const span = b.end - b.start;
   return span <= 0 ? 0 : Math.max(0, overlap) / span;
 }

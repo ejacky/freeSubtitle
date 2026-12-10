@@ -222,6 +222,7 @@ export class SessionManager {
 
     if (intent === 'cached') {
       if (!session.track?.cues.length) {
+        trackWriters.release(session.mediaKey, session.sessionId);
         this.session = null;
         return { ok: false, error: '没有可用的缓存字幕' };
       }
@@ -229,6 +230,7 @@ export class SessionManager {
       this.setBadge('ON');
       this.setDetail(session, `缓存播放 · ${session.track.cues.length} 条`);
     } else if (!streamId) {
+      trackWriters.release(session.mediaKey, session.sessionId);
       this.session = null;
       return { ok: false, error: '没有可用的标签页音频流' };
     }
