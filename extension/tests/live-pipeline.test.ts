@@ -104,6 +104,23 @@ describe('LivePipeline', () => {
     expect(pipeline.stats().spilled).toBe(2);
   });
 
+  it('keeps spilled tasks instead of dropping them', async () => {
+    const texts: number[] = [];
+    const pipeline = new LivePipeline(
+      {
+        transcribe: async () => 'テスト',
+        onText: (t) => texts.push(t.seq),
+        translate: async () => ({ zh: '测试', status: 'ok' as const }),
+        onTranslated: () => undefined,
+      },
+      { asr: 2, translate: 2 },
+    );
+
+    for (let i = 0; i < 6; i++) pipeline.push(task(i));
+    await settle();
+    expect(texts.sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
   it('drops work from aborted generations and never delivers its results', async () => {
     const texts: number[] = [];
     const pipeline = new LivePipeline({

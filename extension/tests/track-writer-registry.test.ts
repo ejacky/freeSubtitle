@@ -81,6 +81,25 @@ describe('TrackWriter guards', () => {
     expect(track.cues).toHaveLength(1);
     expect(track.cues[0]!.zh).toBe('测试');
   });
+
+  it('never downgrades a translated cue when the same window is re-recognized', () => {
+    const track = record();
+    writer.appendCue(track, cue('a', 0, 1, 'ok'));
+    writer.appendCue(track, cue('a', 0, 1, 'pending'));
+    expect(track.cues).toHaveLength(1);
+    expect(track.cues[0]!.status).toBe('ok');
+    expect(track.cues[0]!.zh).toBe('测试');
+  });
+
+  it('only drops the cleared mediaKey pending write', async () => {
+    const trackA = record();
+    const trackB = { ...record(), mediaKey: 'm2' };
+    writer.appendCue(trackA, cue('a', 0, 1));
+    writer.appendCue(trackB, cue('b', 0, 1));
+    writer.bumpClearGeneration('m1');
+    await writer.flushNow('m2');
+    expect(persisted.map((item) => item.mediaKey)).toEqual(['m2']);
+  });
 });
 
 describe('TrackWriterRegistry leases', () => {

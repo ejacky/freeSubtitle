@@ -182,7 +182,7 @@ async function handleMessage(
     }
     case 'track.clear': {
       await sessions.stop();
-      trackWriters.bumpClearGeneration();
+      trackWriters.bumpClearGeneration(message.mediaKey);
       if (message.mediaKey) await deleteTrack(message.mediaKey);
       else await clearTracks();
       return { ok: true };

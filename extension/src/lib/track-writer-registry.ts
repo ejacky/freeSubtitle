@@ -34,9 +34,20 @@ export class TrackWriterRegistry {
     return !this.leases.has(mediaKey);
   }
 
+  /** Waits up to `timeoutMs` for the lease, so a session does not start on a key the backfill still holds. */
+  async waitFree(mediaKey: string | undefined, timeoutMs = 2_000): Promise<boolean> {
+    if (!mediaKey) return true;
+    const deadline = Date.now() + timeoutMs;
+    while (this.leases.has(mediaKey)) {
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return true;
+  }
+
   /** Called by cache.clear: in-flight writes from the old epoch are dropped. */
-  bumpClearGeneration(): void {
-    this.writer.bumpClearGeneration();
+  bumpClearGeneration(mediaKey?: string): void {
+    this.writer.bumpClearGeneration(mediaKey);
   }
 
   get clearGeneration(): number {

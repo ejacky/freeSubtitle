@@ -52,6 +52,14 @@ const DEFAULT_LIMITS: PipelineLimits = { asr: 8, translate: 16 };
 export class LivePipeline {
   private readonly asrQueue: PipelineTask[] = [];
   private readonly translateQueue: Array<{ task: PipelineTask; text: string }> = [];
+  /**
+   * Slow-ASR overflow: tasks are moved here instead of being dropped, so the
+   * cache stays complete until the durable backlog exists. `hardCap` bounds
+   * memory as a last resort.
+   */
+  private readonly asrOverflow: PipelineTask[] = [];
+  private readonly translateOverflow: Array<{ task: PipelineTask; text: string }> = [];
+  private readonly hardCap = 128;
   private cutoffGeneration = -1;
   private asrInFlight = 0;
   private translateInFlight = 0;
@@ -75,18 +83,24 @@ export class LivePipeline {
     };
   }
 
-  push(task: PipelineTask): void {
+  push(task: PipelineTask): 'queued' | 'spilled' | 'dropped' {
     if (this.closed || task.generation < this.cutoffGeneration) {
       this.dropped++;
-      return;
+      return 'dropped';
     }
     if (this.asrQueue.length >= this.limits.asr) {
+      if (this.asrOverflow.length >= this.hardCap) {
+        this.dropped++;
+        return 'dropped';
+      }
+      this.asrOverflow.push(task);
       this.spilled++;
       this.hooks.onSpill?.(task);
-      return;
+      return 'spilled';
     }
     this.asrQueue.push(task);
     this.pumpAsr();
+    return 'queued';
   }
 
   /** Drops queued work older than `generation` (seek / restart). */
@@ -104,6 +118,18 @@ export class LivePipeline {
         this.dropped++;
       }
     }
+    for (let i = this.asrOverflow.length - 1; i >= 0; i--) {
+      if (this.asrOverflow[i]!.generation < generation) {
+        this.asrOverflow.splice(i, 1);
+        this.dropped++;
+      }
+    }
+    for (let i = this.translateOverflow.length - 1; i >= 0; i--) {
+      if (this.translateOverflow[i]!.task.generation < generation) {
+        this.translateOverflow.splice(i, 1);
+        this.dropped++;
+      }
+    }
   }
 
   /** Stops accepting work; in-flight results are still delivered. */
@@ -111,16 +137,28 @@ export class LivePipeline {
     this.closed = true;
     this.asrQueue.length = 0;
     this.translateQueue.length = 0;
+    this.asrOverflow.length = 0;
+    this.translateOverflow.length = 0;
   }
 
   /** Resolves once both workers are idle. */
   async whenIdle(): Promise<void> {
-    while (this.asrQueue.length > 0 || this.asrInFlight > 0 || this.translateQueue.length > 0 || this.translateInFlight > 0) {
+    while (
+      this.asrQueue.length > 0 ||
+      this.asrOverflow.length > 0 ||
+      this.asrInFlight > 0 ||
+      this.translateQueue.length > 0 ||
+      this.translateOverflow.length > 0 ||
+      this.translateInFlight > 0
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   }
 
   private pumpAsr(): void {
+    while (this.asrQueue.length < this.limits.asr && this.asrOverflow.length > 0) {
+      this.asrQueue.push(this.asrOverflow.shift()!);
+    }
     while (this.asrInFlight < 1 && this.asrQueue.length > 0) {
       const task = this.asrQueue.shift()!;
       this.asrInFlight++;
@@ -134,8 +172,13 @@ export class LivePipeline {
       if (task.generation >= this.cutoffGeneration && text) {
         this.hooks.onText(task, text);
         if (this.translateQueue.length >= this.limits.translate) {
-          this.spilled++;
-          this.hooks.onTranslateSpill?.(task, text);
+          if (this.translateOverflow.length >= this.hardCap) {
+            this.dropped++;
+          } else {
+            this.translateOverflow.push({ task, text });
+            this.spilled++;
+            this.hooks.onTranslateSpill?.(task, text);
+          }
         } else {
           this.translateQueue.push({ task, text });
           this.pumpTranslate();
@@ -152,6 +195,9 @@ export class LivePipeline {
   }
 
   private pumpTranslate(): void {
+    while (this.translateQueue.length < this.limits.translate && this.translateOverflow.length > 0) {
+      this.translateQueue.push(this.translateOverflow.shift()!);
+    }
     while (this.translateInFlight < 1 && this.translateQueue.length > 0) {
       const entry = this.translateQueue.shift()!;
       this.translateInFlight++;

@@ -4,7 +4,8 @@ import { pruneTracks, saveTrack } from './track-store';
 interface DirtyEntry {
   record: TrackRecord;
   version: number;
-  generation: number;
+  epoch: number;
+  keyEpoch: number;
 }
 
 export interface TrackWriterStats {
@@ -29,7 +30,8 @@ export class TrackWriter {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private inflight = new Map<string, Promise<void>>();
   private activeMediaKey: string | undefined;
-  private clearGen = 0;
+  private clearEpoch = 0;
+  private keyClearEpoch = new Map<string, number>();
   private lastPruneAt = 0;
   private readonly debounceMs = 800;
   private readonly pruneevery = 20;
@@ -55,22 +57,32 @@ export class TrackWriter {
     this.activeMediaKey = mediaKey;
   }
 
-  /** Bumped by cache.clear; in-flight writes from the previous generation are dropped. */
-  bumpClearGeneration(): void {
-    this.clearGen++;
+  /**
+   * Bumped by cache.clear / track.clear. With a mediaKey only that key's
+   * pending write is dropped, so clearing one track never loses another
+   * session's unsaved cues.
+   */
+  bumpClearGeneration(mediaKey?: string): void {
+    if (mediaKey) {
+      this.keyClearEpoch.set(mediaKey, (this.keyClearEpoch.get(mediaKey) ?? 0) + 1);
+      this.dirty.delete(mediaKey);
+      return;
+    }
+    this.clearEpoch++;
     this.dirty.clear();
+    this.keyClearEpoch.clear();
   }
 
   get clearGeneration(): number {
-    return this.clearGen;
+    return this.clearEpoch;
   }
 
   markDirty(record: TrackRecord): void {
     if (!record.mediaKey) return;
     const version = (this.versions.get(record.mediaKey) ?? 0) + 1;
-    const generation = this.clearGen;
+    const keyEpoch = this.keyClearEpoch.get(record.mediaKey) ?? 0;
     this.versions.set(record.mediaKey, version);
-    this.dirty.set(record.mediaKey, { record, version, generation });
+    this.dirty.set(record.mediaKey, { record, version, epoch: this.clearEpoch, keyEpoch });
     this.counters.cues = Math.max(this.counters.cues, record.cues.length);
     this.schedule(record.mediaKey);
   }
@@ -79,14 +91,11 @@ export class TrackWriter {
     const index = record.cues.findIndex((item) => item.id === cue.id);
     if (index >= 0) {
       const existing = record.cues[index]!;
-      // Never overwrite an already translated cue with a different time window
-      // (e.g. the same seconds re-recognized after a seek).
-      if (
-        existing.status === 'ok' &&
-        (Math.abs(existing.start - cue.start) > 0.05 || Math.abs(existing.end - cue.end) > 0.05)
-      ) {
-        return;
-      }
+      // Never downgrade a translated cue back to pending, whatever the window:
+      // a re-capture of the same seconds must keep the Chinese we already have.
+      if (existing.status === 'ok' && existing.zh.trim() !== '' && cue.status !== 'ok') return;
+      // Same id + different window can only be a re-capture; keep the older ok.
+      if (existing.status === 'ok' && (Math.abs(existing.start - cue.start) > 0.05 || Math.abs(existing.end - cue.end) > 0.05)) return;
       record.cues[index] = cue;
     } else {
       if (record.cues.some((item) => item.status === 'ok' && item.zh.trim() !== '' && overlapRatio(item, cue) >= 0.6)) {
@@ -173,7 +182,10 @@ export class TrackWriter {
 
     while (this.dirty.has(mediaKey)) {
       const entry = this.dirty.get(mediaKey)!;
-      if (entry.generation !== this.clearGen) {
+      if (
+        entry.epoch !== this.clearEpoch ||
+        entry.keyEpoch !== (this.keyClearEpoch.get(mediaKey) ?? 0)
+      ) {
         this.dirty.delete(mediaKey);
         return;
       }
