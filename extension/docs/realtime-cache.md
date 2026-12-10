@@ -44,7 +44,7 @@ video.currentTime
   ├─ Groq Whisper（日语）
   │     └─ 翻译完成后中文上屏（原文不再单独上屏）
   │
-  ├─ DeepL（默认）/ OpenCode Go（日语→中文）
+├─ 翻译自动链：DeepL 优先 → OpenCode Go 回落（日语→中文）
   │     └─ 同一 id 更新中文（实时）
   │
   └─ TrackStore：写 pending cue，翻译完成 patch

@@ -18,7 +18,7 @@ Service Worker
   │ Port
 Offscreen（抓取 + 回放 + VAD + WAV）
   │
-Providers：Groq Whisper / DeepL（默认）或 OpenCode Go
+Providers：Groq Whisper / 翻译自动链（DeepL 优先，不可用回落 OpenCode Go）
 ```
 
 - **Service Worker**：会话、frame 选择、ASR、翻译、缓存、自动暂停、诊断快照。ASR 与翻译是两条独立队列，翻译慢不会阻塞识别；识别完成立即写 `pending` cue。

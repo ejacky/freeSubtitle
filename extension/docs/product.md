@@ -22,7 +22,7 @@ freeSubtitle 把在线视频里的**日语语音**翻译成**简体中文字幕*
 
 ## 翻译服务
 
-Groq 负责日语 ASR；翻译默认 DeepL，可切换 OpenCode Go。切换后旧翻译缓存不会混用。
+Groq 负责日语 ASR；翻译服务自动选择：**DeepL 优先，不可用（缺 Key/额度/网络/冷却）时自动切换 OpenCode Go**，不需要手动选择。文本缓存按 `auto` 命名空间共享，切换 provider 不会重复翻译同一句。
 
 ## 2. 两种字幕
 

@@ -5,7 +5,7 @@
 ## 使用
 
 1. 安装/加载 `extension/dist`；
-2. 打开设置，填写 **Groq** Key；翻译默认 **DeepL**，填写 DeepL Key（没有可切 OpenCode Go）；分别测试；
+2. 打开设置，填写 **Groq** Key；翻译服务自动选择（**DeepL 优先，不可用自动切 OpenCode Go**），填 DeepL 或 OpenCode Go 任一 Key 即可；分别测试；
 3. 勾选隐私同意；
 4. 打开有日语语音的视频，点扩展 → **开始翻译**；
 5. 从当前播放位置开始，边播边出中文字幕并写入缓存；
@@ -42,7 +42,7 @@ npm run build
 
 - 只支持有明确时长、可 seek 的 VOD；直播/DRM 不支持；
 - 从当前播放位置开始，不重置位置；
-- 默认 DeepL：Free Key 以 `:fx` 结尾，有每月字符额度，网络/付费要求以 DeepL 为准；
+- 翻译自动选择：DeepL Free Key 以 `:fx` 结尾、有每月字符额度；额度/网络不可用时会自动改用 OpenCode Go（如果填了 Key）；
 - 0.4.0：ASR 与翻译解耦、停止时保留尾段、后台补全缓存；旧字幕缓存（timelineVersion 仍有效）不需要重新生成；
 - OpenCode Go 非编码流量可能限流；
 - 自动暂停最多一次，之后字幕可能落后；

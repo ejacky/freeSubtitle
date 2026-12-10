@@ -87,7 +87,7 @@ KeyPath：mediaKey
 - `processedChunks` 当前基本未使用；
 - 写入经过 TrackWriter：内存 dirty + 约 800ms 合并写；
 - 正常 stop 会 flush；SW 被强杀时最后约 1 秒 cue 可能未落盘；
-- promptVersion/providerModel/asrProfile/timelineVersion 不匹配的旧记录会被忽略；
+- promptVersion/asrProfile/timelineVersion 不匹配的旧记录会被忽略；providerModel 仅记录用量，不再参与匹配（翻译自动选择）；
 - 旧 version 1 轨道直接忽略。
 
 ### DB2：文本翻译缓存
@@ -256,7 +256,7 @@ track.cues
 ```ts
 makeCacheKey({
   version: PROMPT_VERSION, // 当前为 1
-  provider: 'opencode-deepseek' | 'deepl',
+  provider: 'auto', // 翻译自动选择；具体 provider 记在缓存值里
   targetLang: 'zh-CN',
   source: text,
   context: [],
@@ -278,7 +278,7 @@ translateText(deduped, [])
 因此实际 key 的构成是：
 
 ```text
-v1␟<当前翻译 provider>␟zh-CN␟<规范化后的 ASR 原文>␟␟
+v1␟auto␟zh-CN␟<规范化后的 ASR 原文>␟␟
 ```
 
 然后：
@@ -293,7 +293,7 @@ sha256
 - 不含 cue.id；
 - 不含 start/end；
 - 不含视频标题；
-- 含当前 provider（opencode-deepseek / deepl）；
+- provider 段固定为 `auto`（翻译自动选择；切换 provider 不会让缓存失效）；
 - 不含 model；
 - `context` 当前为空；
 - `glossary` 当前为空。
@@ -308,7 +308,7 @@ VAD 段
   → 写 DB1 pending cue
   → 查 DB2
       命中 → 直接拿中文
-      未命中 → 调当前翻译 provider → 写 DB2
+      未命中 → 调自动选择的翻译 provider（DeepL → OpenCode）→ 写 DB2
   → patch DB1 的中文/status
   → overlay 更新
 ```

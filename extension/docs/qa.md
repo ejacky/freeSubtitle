@@ -133,7 +133,8 @@
 
 - [ ] 安装无 `<all_urls>` 内容脚本警告
 - [ ] 仅 `api.groq.com` / `opencode.ai` / DeepL host
-- [ ] 默认翻译 DeepL；OpenCode 可选
+- [ ] 翻译自动选择：只填 DeepL Key 时用 DeepL；只填 OpenCode Key 时自动走 OpenCode；两者都填时优先 DeepL
+- [ ] DeepL 返回 401/456/超时后，同一句自动改用 OpenCode 且字幕不中断
 - [ ] 默认 Whisper turbo / 8s；无 ASR 选项
 - [ ] 旧 Settings v2 / TrackRecord v1 被忽略
 - [ ] Key 不出现在内容脚本/日志

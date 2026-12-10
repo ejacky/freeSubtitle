@@ -182,7 +182,7 @@ Whisper 的 `prompt` 是解码上下文，不是指令。上一句可能帮助�
 
 1. 加载 `extension/dist`；
 2. 设置页填写 Groq Key；
-3. 翻译默认 DeepL，填写 DeepL Key；没有可切 OpenCode；
+3. 翻译自动选择（DeepL 优先，不可用切 OpenCode Go），填任一 Key；
 4. 勾选隐私同意；
 5. 打开有日语语音的 VOD；
 6. 点扩展 → 开始翻译；
