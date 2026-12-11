@@ -203,7 +203,30 @@ export async function deleteTranslation(mediaKey: string, cueId: string): Promis
   await done(tx);
 }
 
+/** Reads one job regardless of nextAttemptAt (diagnostics/tests). */
+export async function getTranslation(
+  mediaKey: string,
+  cueId: string,
+): Promise<TranslationJob | null> {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(TRANSLATIONS, 'readonly');
+    const request = tx.objectStore(TRANSLATIONS).get([mediaKey, cueId]);
+    return await new Promise<TranslationJob | null>((resolve, reject) => {
+      request.onsuccess = () => resolve((request.result as TranslationJob | undefined) ?? null);
+      request.onerror = () => reject(request.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function backlogCounts(): Promise<{ segments: number; translations: number }> {
+  return (await readBacklogCounts()) ?? { segments: 0, translations: 0 };
+}
+
+/** Like backlogCounts, but null when IndexedDB cannot be read (unknown, not empty). */
+export async function readBacklogCounts(): Promise<{ segments: number; translations: number } | null> {
   try {
     const db = await openDb();
     const tx = db.transaction([SEGMENTS, TRANSLATIONS], 'readonly');
@@ -221,7 +244,7 @@ export async function backlogCounts(): Promise<{ segments: number; translations:
     ]);
     return { segments, translations };
   } catch {
-    return { segments: 0, translations: 0 };
+    return null;
   }
 }
 

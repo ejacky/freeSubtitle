@@ -114,6 +114,14 @@ capture.unanchored
 
 如果原文也不出，先查 ASR；如果原文出但中文不出，查翻译 provider。
 
+### 5.1 某一段一直显示「缓存 未翻译」
+
+先看停在哪个时间点、popup 当时是「翻译中」还是 idle：
+
+- **会话还在直播**：失败 cue 会进入会话内重试队列（8s 后再试，最多 2 次，日志 `session.cue_retry_ok/failed/giveup`）。把进度条拖回该时间点会立即重试一次。
+- **会话已停止**：任务交给后台 backfill。alarm 为 `fs-backfill`，每分钟一次；日志看 `backfill.tick_start` / `backfill.translate_retry` / `backfill.no_provider` / `backfill.lease_busy`。
+- **一直不恢复**：确认 `chrome.alarms.get('fs-backfill')` 存在；确认 DeepL/OpenCode Key 可用；补 Key 后 backfill 会按退避重试，不再在 3 次后丢弃。
+
 ## 6. 有缓存但第二遍仍请求
 
 确认：

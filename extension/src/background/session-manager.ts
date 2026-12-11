@@ -20,7 +20,8 @@ import { getTrack, summary } from '../lib/track-store';
 import { trackWriters } from '../lib/track-writer-registry';
 import { LivePipeline, type PipelineTask } from '../lib/live-pipeline';
 import { saveSegment, saveTranslation } from '../lib/backlog-store';
-import { syncBackfillAlarm } from './backfill';
+import { deleteTranslation } from '../lib/backlog-store';
+import { ensureBackfillAlarm, syncBackfillAlarm } from './backfill';
 import { PROMPT_VERSION } from '../lib/translate/prompt';
 import { mediaKeyFor } from '../lib/media-key';
 import { firstAvailableTranslationModel } from '../lib/providers/registry';
@@ -67,6 +68,10 @@ interface Session {
   liveLines: LiveLine[];
   lastAsrText: string;
   lastContext: string[];
+  /** Failed live cues waiting for an in-session translation retry. */
+  retryQueue: Array<{ cueId: string; text: string; start: number; end: number; attempts: number }>;
+  retryTimer?: ReturnType<typeof setTimeout>;
+  retryRunning: boolean;
   detail: string;
   stats: SessionView['stats'] & {};
   captureStartVideoTime: number;
@@ -90,7 +95,8 @@ interface Session {
 }
 
 /** Live translations are best-effort: a slow provider must not stall the queue. */
-const LIVE_TRANSLATE_TIMEOUT_MS = 5_000;
+/** Total per-line budget; the chain splits it with a 5s floor per provider. */
+const LIVE_TRANSLATE_TIMEOUT_MS = 10_000;
 
 export class SessionManager {
   private session: Session | null = null;
@@ -158,6 +164,8 @@ export class SessionManager {
       liveLines: [],
       lastAsrText: '',
       lastContext: [],
+      retryQueue: [],
+      retryRunning: false,
       detail: intent === 'live' ? '正在启动音频捕获…' : '正在加载缓存…',
       stats: {
         startedAt,
@@ -272,6 +280,8 @@ export class SessionManager {
       } else {
         session.state = 'running';
       }
+      // Stop paths arm the alarm; starting can also leave a stale backlog to drain.
+      void ensureBackfillAlarm();
       return { ok: true };
     } catch (err) {
       log('error', 'session.start_failed', { tabId, error: String(err) });
@@ -326,6 +336,7 @@ export class SessionManager {
     const session = this.session;
     if (!session) {
       this.offscreen.post({ type: 'capture.stop' });
+      void ensureBackfillAlarm();
       return;
     }
     if (tabId !== undefined && session.tabId !== tabId) return;
@@ -373,13 +384,20 @@ export class SessionManager {
     // flush, otherwise the eviction windows can be lost with the session.
     await Promise.allSettled(persisted);
     session.pipeline.close();
-    await this.writer.flushNow(session.mediaKey);
-    this.writer.setActiveMediaKey(undefined);
-    trackWriters.release(session.mediaKey, session.sessionId);
+    if (session.intent === 'live') {
+      try {
+        await this.writer.flushNow(session.mediaKey);
+      } finally {
+        this.writer.setActiveMediaKey(undefined);
+        trackWriters.release(session.mediaKey, session.sessionId);
+      }
+    }
     this.session = null;
     if (session.audioTimer) clearTimeout(session.audioTimer);
     if (session.fallbackTimer) clearTimeout(session.fallbackTimer);
     if (session.noAudioTimer) clearTimeout(session.noAudioTimer);
+    if (session.retryTimer) clearTimeout(session.retryTimer);
+    session.retryQueue = [];
     if (session.capturePauseTimer) clearTimeout(session.capturePauseTimer);
     session.pauseReasons.clear();
     session.service.stop();
@@ -505,7 +523,7 @@ export class SessionManager {
       session.track.duration = video.duration || session.track.duration;
       session.track.pageUrl = session.topPageUrl ?? video.pageUrl ?? session.track.pageUrl;
       session.track.title = video.title ?? session.track.title;
-      if (video.ended) {
+      if (video.ended && session.intent === 'live') {
         // Persist "played to the end" so a later pass can mark the track
         // complete even after this session is gone.
         session.track.endedAt = session.track.endedAt ?? Date.now();
@@ -771,8 +789,11 @@ export class SessionManager {
         void this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end);
         },
       onAsrFailure: (task) => void this.persistSegment(session, task),
-      onTranslateFailure: (task, text) =>
-        void this.persistTranslation(session, cueIdFor(session.mediaKey, task.start, task.end), text, task.start, task.end),
+      onTranslateFailure: (task, text) => {
+        const cueId = cueIdFor(session.mediaKey, task.start, task.end);
+        void this.persistTranslation(session, cueId, text, task.start, task.end);
+        this.queueCueRetry(session, cueId, text, task.start, task.end);
+      },
     });
   }
 
@@ -809,7 +830,9 @@ export class SessionManager {
     session.state = status === 'failed' ? 'degraded' : 'running';
     if (status === 'failed') {
       void this.persistTranslation(session, id, text, task.start, task.end);
+      this.queueCueRetry(session, id, text, task.start, task.end);
     } else {
+      this.dropCueRetry(session, id);
       this.maybeComplete(session);
     }
     // Source-only lines are not wanted; a failed translation stays in the cue
@@ -836,6 +859,7 @@ export class SessionManager {
       attempts: 0,
       createdAt: Date.now(),
       });
+      void ensureBackfillAlarm();
       if (!session.track || evicted.length === 0 || this.session !== session) return;
       // The budget evicted older audio: record the lost windows so a later pass
       // can explain/fill them.
@@ -871,6 +895,7 @@ export class SessionManager {
         nextAttemptAt: 0,
         createdAt: Date.now(),
       });
+      void ensureBackfillAlarm();
     } catch {
       // best effort
     }
@@ -878,6 +903,7 @@ export class SessionManager {
 
   private maybeComplete(session: Session): void {
     const track = session.track;
+    if (session.intent !== 'live') return;
     if (!track || !track.endedAt || track.status === 'complete' || track.cues.length === 0) return;
     track.status = 'complete';
     this.writer.markDirty(track);
@@ -902,6 +928,86 @@ export class SessionManager {
       { type: 'subtitles.track', cues: session.track.cues },
       session.activeFrameId,
     ).catch(() => undefined);
+  }
+
+  /**
+   * Live sessions retry their own failed cues, so a slow provider (or a seek
+   * back to the same window) does not leave a permanent "缓存 未翻译" cue while
+   * the session is still running and the background backfill cannot touch it.
+   */
+  private queueCueRetry(
+    session: Session,
+    cueId: string,
+    text: string,
+    start: number,
+    end: number,
+  ): void {
+    if (session.intent !== 'live' || !session.mediaKey || !text.trim()) return;
+    if (session.retryQueue.some((entry) => entry.cueId === cueId)) return;
+    session.retryQueue.push({ cueId, text, start, end, attempts: 0 });
+    this.scheduleCueRetries(session);
+  }
+
+  private dropCueRetry(session: Session, cueId: string): void {
+    session.retryQueue = session.retryQueue.filter((entry) => entry.cueId !== cueId);
+  }
+
+  private scheduleCueRetries(session: Session, delayMs?: number): void {
+    if (this.session !== session || session.retryTimer || session.retryQueue.length === 0) return;
+    const first = session.retryQueue[0]!;
+    const delay = delayMs ?? (first.attempts === 0 ? 8_000 : 20_000);
+    session.retryTimer = setTimeout(() => {
+      session.retryTimer = undefined;
+      void this.runCueRetries(session);
+    }, delay);
+  }
+
+  private async runCueRetries(session: Session): Promise<void> {
+    if (this.session !== session || session.retryRunning) return;
+    const entry = session.retryQueue.shift();
+    if (!entry) return;
+    session.retryRunning = true;
+    try {
+      const hit = await session.service.translateText(entry.text, [], {
+        timeoutMs: LIVE_TRANSLATE_TIMEOUT_MS,
+      });
+      if (this.session !== session) return;
+      if (hit.status === 'ok' && hit.zh.trim() !== '') {
+        if (session.track) {
+          this.writer.patchCue(session.track, entry.cueId, { zh: hit.zh, status: 'ok' });
+          void this.sendTrack(session);
+        }
+        if (session.mediaKey) void deleteTranslation(session.mediaKey, entry.cueId);
+        log('info', 'session.cue_retry_ok', { cueId: entry.cueId, attempts: entry.attempts });
+      } else if (entry.attempts + 1 < 2) {
+        entry.attempts++;
+        session.retryQueue.push(entry);
+        log('warn', 'session.cue_retry_failed', { cueId: entry.cueId, attempts: entry.attempts });
+      } else {
+        log('warn', 'session.cue_retry_giveup', { cueId: entry.cueId });
+      }
+    } catch (err) {
+      log('warn', 'session.cue_retry_error', { cueId: entry.cueId, error: String(err) });
+    } finally {
+      session.retryRunning = false;
+      this.scheduleCueRetries(session);
+    }
+  }
+
+  /** Seeking back to a failed window retries it immediately. */
+  private retryFailedCuesNear(session: Session, time: number): void {
+    if (session.intent !== 'live' || !session.track) return;
+    for (const cue of session.track.cues) {
+      if (cue.status === 'ok' || cue.zh.trim() !== '') continue;
+      if (cue.end < time || cue.start > time + 3) continue;
+      this.queueCueRetry(session, cue.id, cue.src, cue.start, cue.end);
+    }
+    if (session.retryQueue.length === 0) return;
+    if (session.retryTimer) {
+      clearTimeout(session.retryTimer);
+      session.retryTimer = undefined;
+    }
+    this.scheduleCueRetries(session, 0);
   }
 
   private cachedCovers(session: Session, start: number, end: number): boolean {
@@ -961,6 +1067,7 @@ export class SessionManager {
     this.offscreen.post({ type: 'capture.generation', generation: session.generation });
     void this.send(session, { type: 'subtitles.clear' }).catch(() => undefined);
     void this.sendTrack(session);
+    this.retryFailedCuesNear(session, newTime ?? session.currentTime);
     log('warn', 'seek', { from, to: newTime, generation: session.generation });
   }
 

@@ -9,6 +9,7 @@ import {
   listSegments,
   listTranslations,
   pruneExpiredBacklog,
+  readBacklogCounts,
   saveSegment,
   saveTranslation,
   type SegmentJob,
@@ -168,15 +169,15 @@ async function retryLater(
   state: 'pending' | 'failed',
 ): Promise<void> {
   const attempts = job.attempts + 1;
-  if (attempts >= 3) {
-    await deleteTranslation(job.mediaKey, job.cueId);
-    return;
-  }
+  // Never drop the work: a transient outage (key/quota/network) must heal on a
+  // later tick instead of leaving a permanent "未翻译" cue.
+  const backoff = Math.min(24 * 60 * 60_000, 5_000 * 2 ** Math.min(attempts, 12));
+  log('warn', 'backfill.translate_retry', { cueId: job.cueId, attempts, backoff });
   await saveTranslation({
     ...job,
     state,
     attempts,
-    nextAttemptAt: Date.now() + Math.min(60_000, 2_000 * attempts),
+    nextAttemptAt: Date.now() + backoff,
   });
 }
 
@@ -193,13 +194,30 @@ function providerUsable(svc: TranslationService): boolean {
 export async function syncBackfillAlarm(): Promise<void> {
   const alarms = chrome.alarms;
   if (!alarms) return;
-  const counts = await backlogCounts();
+  const counts = await readBacklogCounts();
+  if (!counts) {
+    // Reading failed: treat as "unknown", never clear the only scheduler.
+    log('warn', 'backfill.counts_failed', {});
+    return;
+  }
   const hasWork = counts.segments + counts.translations > 0;
   const existing = await alarms.get(BACKFILL_ALARM);
   if (hasWork && !existing) {
     await alarms.create(BACKFILL_ALARM, { periodInMinutes: 1 });
   } else if (!hasWork && existing) {
     await alarms.clear(BACKFILL_ALARM);
+  }
+}
+
+/** Arms the alarm without touching IndexedDB; safe to call on every enqueue. */
+export async function ensureBackfillAlarm(): Promise<void> {
+  try {
+    const alarms = chrome.alarms;
+    if (!alarms) return;
+    const existing = await alarms.get(BACKFILL_ALARM);
+    if (!existing) await alarms.create(BACKFILL_ALARM, { periodInMinutes: 1 });
+  } catch (err) {
+    log('warn', 'backfill.alarm_failed', { error: String(err) });
   }
 }
 

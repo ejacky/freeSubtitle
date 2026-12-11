@@ -34,6 +34,10 @@ Popup 先 `track.lookup`，按 `TrackSummary.status` 决定 intent：
 
 ## 3. 第一遍实时
 
+- 单句翻译总预算 10s，按 provider 链分配（**首选 provider 保底 5s**，其余留给后备），避免旧版均分导致 DeepL 只拿到 2.5s 被误杀；
+- 翻译失败的 cue 进入**会话内重试队列**（8s / 20s 各一次），成功后 patch 缓存并推给 overlay；
+- 会话停止后仍未成功的 cue 才交给后台 backfill。
+
 ```text
 video.currentTime
   │

@@ -21,6 +21,7 @@ import { parseTranslations } from './parse';
 import { buildSingleMessages, PROMPT_VERSION } from './prompt';
 import { isRefusal, looksLikeRefusalText } from './refusal';
 import { LLM_PROFILE, MT_PROFILE, validateBatch, type ValidationProfile } from './validate';
+import { providerShare } from './budget';
 
 export interface TranslatedResult {
   zh: string;
@@ -167,9 +168,10 @@ export class TranslationService {
       if (this.blocked.has(blockKey)) continue;
       const remaining = opts?.deadline !== undefined ? opts.deadline - Date.now() : opts?.timeoutMs;
       if (remaining !== undefined && remaining <= 0) break;
-      // Split the remaining budget across the providers still to be tried, so a
-      // hanging DeepL always leaves room for the OpenCode fallback.
-      const share = remaining !== undefined ? Math.floor(remaining / (chain.length - index)) : undefined;
+      // Reserve a full floor for every fallback: the preferred provider must not
+      // starve the next one (previously an even split gave DeepL 2.5s of 5s).
+      const share =
+        remaining !== undefined ? providerShare(remaining, chain.length, index) : undefined;
 
       try {
         const { messages } = buildSingleMessages(cue.text, context);

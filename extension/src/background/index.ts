@@ -29,6 +29,7 @@ import { trackWriters } from '../lib/track-writer-registry';
 import { backlogCounts, clearBacklog } from '../lib/backlog-store';
 import {
   BACKFILL_ALARM,
+  ensureBackfillAlarm,
   handleBackfillAlarm,
   refreshBackfillService,
   syncBackfillAlarm,
@@ -137,6 +138,8 @@ async function handleMessage(
         apply: (settings, secrets) => sessions.applySettings(settings, secrets),
         secrets: secretsCache,
       });
+      refreshBackfillService();
+      void ensureBackfillAlarm();
       return { ok: true, settings: settingsCache };
     }
     case 'provider.test': {
@@ -280,7 +283,10 @@ chrome.alarms?.onAlarm.addListener((alarm) => {
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  void ensureInit().then(() => syncBackfillAlarm());
+  void ensureInit().then(async () => {
+    await ensureBackfillAlarm();
+    await syncBackfillAlarm();
+  });
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
