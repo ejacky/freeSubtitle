@@ -11,12 +11,13 @@ import { sendToTab } from '../lib/messaging/protocol';
 import type { Settings } from '../lib/settings/schema';
 import type { Secrets } from '../lib/settings/store';
 import { TranslationService } from '../lib/translate/service';
+import { LIVE_TRANSLATE_TIMEOUT_MS } from '../lib/translate/budget';
 import { dedupeOverlap, isNoSpeech, normalizeWhitespace, truncateToApproxTokens } from '../lib/text';
 import { log } from '../lib/log';
 import { base64ToArrayBuffer } from '../lib/base64';
 import { injectContent, injectFrameContent } from './inject';
 import type { OffscreenManager } from './offscreen-manager';
-import { getTrack, summary } from '../lib/track-store';
+import { getTrack, saveTrack, summary } from '../lib/track-store';
 import { trackWriters } from '../lib/track-writer-registry';
 import { LivePipeline, type PipelineTask } from '../lib/live-pipeline';
 import { saveSegment, saveTranslation } from '../lib/backlog-store';
@@ -70,8 +71,12 @@ interface Session {
   lastContext: string[];
   /** Failed live cues waiting for an in-session translation retry. */
   retryQueue: Array<{ cueId: string; text: string; start: number; end: number; attempts: number }>;
+  /** Seek retries must not hammer the provider for the same cue. */
+  retryCooldown: Map<string, number>;
   retryTimer?: ReturnType<typeof setTimeout>;
   retryRunning: boolean;
+  /** Cached playback wrote its "played to the end" metadata once. */
+  metaPatched?: boolean;
   detail: string;
   stats: SessionView['stats'] & {};
   captureStartVideoTime: number;
@@ -96,7 +101,6 @@ interface Session {
 
 /** Live translations are best-effort: a slow provider must not stall the queue. */
 /** Total per-line budget; the chain splits it with a 5s floor per provider. */
-const LIVE_TRANSLATE_TIMEOUT_MS = 10_000;
 
 export class SessionManager {
   private session: Session | null = null;
@@ -165,6 +169,7 @@ export class SessionManager {
       lastAsrText: '',
       lastContext: [],
       retryQueue: [],
+      retryCooldown: new Map(),
       retryRunning: false,
       detail: intent === 'live' ? '正在启动音频捕获…' : '正在加载缓存…',
       stats: {
@@ -218,7 +223,9 @@ export class SessionManager {
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
-      this.writer.setActiveMediaKey(mediaKey);
+      // Only a live session prunes/protects a key; cached playback must not
+      // leave a stale activeMediaKey behind after it stops.
+      if (intent === 'live') this.writer.setActiveMediaKey(mediaKey);
     }
 
     if (intent === 'cached') {
@@ -398,6 +405,7 @@ export class SessionManager {
     if (session.noAudioTimer) clearTimeout(session.noAudioTimer);
     if (session.retryTimer) clearTimeout(session.retryTimer);
     session.retryQueue = [];
+    session.retryCooldown.clear();
     if (session.capturePauseTimer) clearTimeout(session.capturePauseTimer);
     session.pauseReasons.clear();
     session.service.stop();
@@ -528,6 +536,10 @@ export class SessionManager {
         // complete even after this session is gone.
         session.track.endedAt = session.track.endedAt ?? Date.now();
         this.maybeComplete(session);
+      } else if (video.ended && !session.metaPatched) {
+        session.metaPatched = true;
+        session.track.endedAt = session.track.endedAt ?? Date.now();
+        void this.patchTrackMeta(session.mediaKey);
       }
     }
     // The content script also reports a ZERO placeholder for frames without a
@@ -910,6 +922,30 @@ export class SessionManager {
     void this.writer.flushNow(session.mediaKey);
   }
 
+  /**
+   * Cached playback only writes metadata ("played to the end"), never cues:
+   * a full-record put from a read-only session used to clobber the backfill's
+   * freshly translated cues.
+   */
+  private async patchTrackMeta(mediaKey: string | undefined): Promise<void> {
+    if (!mediaKey) return;
+    const owner = `cached-meta-${mediaKey.slice(-8)}`;
+    if (!(await trackWriters.waitFree(mediaKey, 1_000))) return;
+    if (!trackWriters.claim(mediaKey, owner)) return;
+    try {
+      const track = await getTrack(mediaKey);
+      if (!track) return;
+      track.endedAt = track.endedAt ?? Date.now();
+      if (track.cues.length > 0) track.status = 'complete';
+      track.updatedAt = Date.now();
+      await saveTrack(track);
+    } catch {
+      // best effort
+    } finally {
+      trackWriters.release(mediaKey, owner);
+    }
+  }
+
   private upsertLive(session: Session, line: LiveLine): void {
     const index = session.liveLines.findIndex((item) => item.id === line.id);
     if (index >= 0) session.liveLines[index] = line;
@@ -923,9 +959,17 @@ export class SessionManager {
 
   private async sendTrack(session: Session): Promise<void> {
     if (!session.track?.cues.length || session.activeFrameId === undefined) return;
+    // A live session must not show its own failed cues as "缓存 未翻译": only
+    // translated track cues may shadow the live lines. Cached playback still
+    // receives every cue (the untranslated ones are the product's honest view).
+    const cues =
+      session.intent === 'live'
+        ? session.track.cues.filter((cue) => cue.status === 'ok' && cue.zh.trim() !== '')
+        : session.track.cues;
+    if (cues.length === 0) return;
     await sendToTab(
       session.tabId,
-      { type: 'subtitles.track', cues: session.track.cues },
+      { type: 'subtitles.track', cues },
       session.activeFrameId,
     ).catch(() => undefined);
   }
@@ -944,6 +988,9 @@ export class SessionManager {
   ): void {
     if (session.intent !== 'live' || !session.mediaKey || !text.trim()) return;
     if (session.retryQueue.some((entry) => entry.cueId === cueId)) return;
+    const now = Date.now();
+    if ((session.retryCooldown.get(cueId) ?? 0) > now) return;
+    session.retryCooldown.set(cueId, now + 20_000);
     session.retryQueue.push({ cueId, text, start, end, attempts: 0 });
     this.scheduleCueRetries(session);
   }
@@ -964,43 +1011,71 @@ export class SessionManager {
 
   private async runCueRetries(session: Session): Promise<void> {
     if (this.session !== session || session.retryRunning) return;
+    // Do not compete with the live translate worker for the same provider.
+    if (session.pipeline.stats().translateInFlight > 0) {
+      this.scheduleCueRetries(session, 3_000);
+      return;
+    }
     const entry = session.retryQueue.shift();
     if (!entry) return;
     session.retryRunning = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LIVE_TRANSLATE_TIMEOUT_MS);
     try {
       const hit = await session.service.translateText(entry.text, [], {
         timeoutMs: LIVE_TRANSLATE_TIMEOUT_MS,
+        signal: controller.signal,
       });
       if (this.session !== session) return;
       if (hit.status === 'ok' && hit.zh.trim() !== '') {
         if (session.track) {
           this.writer.patchCue(session.track, entry.cueId, { zh: hit.zh, status: 'ok' });
+          void this.writer.flushNow(session.mediaKey);
           void this.sendTrack(session);
         }
         if (session.mediaKey) void deleteTranslation(session.mediaKey, entry.cueId);
+        session.retryCooldown.delete(entry.cueId);
         log('info', 'session.cue_retry_ok', { cueId: entry.cueId, attempts: entry.attempts });
-      } else if (entry.attempts + 1 < 2) {
-        entry.attempts++;
-        session.retryQueue.push(entry);
-        log('warn', 'session.cue_retry_failed', { cueId: entry.cueId, attempts: entry.attempts });
       } else {
-        log('warn', 'session.cue_retry_giveup', { cueId: entry.cueId });
+        this.retryFailedAgain(session, entry);
       }
     } catch (err) {
       log('warn', 'session.cue_retry_error', { cueId: entry.cueId, error: String(err) });
+      if (this.session === session) this.retryFailedAgain(session, entry);
     } finally {
+      clearTimeout(timer);
       session.retryRunning = false;
       this.scheduleCueRetries(session);
+    }
+  }
+
+  private retryFailedAgain(
+    session: Session,
+    entry: Session['retryQueue'][number],
+  ): void {
+    if (entry.attempts + 1 < 2) {
+      entry.attempts++;
+      session.retryQueue.push(entry);
+      log('warn', 'session.cue_retry_failed', { cueId: entry.cueId, attempts: entry.attempts });
+    } else {
+      session.retryCooldown.set(entry.cueId, Date.now() + 60_000);
+      log('warn', 'session.cue_retry_giveup', { cueId: entry.cueId });
     }
   }
 
   /** Seeking back to a failed window retries it immediately. */
   private retryFailedCuesNear(session: Session, time: number): void {
     if (session.intent !== 'live' || !session.track) return;
+    let queued = 0;
     for (const cue of session.track.cues) {
+      if (queued >= 2) break;
       if (cue.status === 'ok' || cue.zh.trim() !== '') continue;
-      if (cue.end < time || cue.start > time + 3) continue;
+      // Cover the current window and the next few seconds (a seek to 0 must
+      // still find a failed cue at 3–6s), but cap the burst below.
+      if (cue.end < time - 0.5 || cue.start > time + 8) continue;
+      const before = session.retryQueue.length;
       this.queueCueRetry(session, cue.id, cue.src, cue.start, cue.end);
+      if (session.retryQueue.length > before) queued++;
     }
     if (session.retryQueue.length === 0) return;
     if (session.retryTimer) {

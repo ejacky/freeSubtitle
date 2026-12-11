@@ -274,6 +274,7 @@ chrome.runtime.onInstalled.addListener(() => {
     if (!stored.settings) await saveSettings(settingsCache!);
     void chrome.action.setBadgeText({ text: '' });
     void chrome.runtime.openOptionsPage();
+    await ensureBackfillAlarm();
     void syncBackfillAlarm();
   })();
 });

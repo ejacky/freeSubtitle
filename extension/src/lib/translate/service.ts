@@ -178,12 +178,18 @@ export class TranslationService {
         const profile: ValidationProfile =
           build.config.validationProfile === 'mt' ? MT_PROFILE : LLM_PROFILE;
         for (let attempt = 0; attempt < 2; attempt++) {
+          // Never give a retry more than the request actually has left.
+          const attemptBudget =
+            opts?.deadline !== undefined
+              ? Math.min(share ?? Number.POSITIVE_INFINITY, opts.deadline - Date.now())
+              : share;
+          if (attemptBudget !== undefined && attemptBudget <= 0) break;
           const startedAt = Date.now();
           const { text, usage } = await this.callChat(build, messages, 1200, {
             sourceText: cue.text,
             context,
             signal: opts?.signal,
-            timeoutMs: share,
+            timeoutMs: attemptBudget,
           });
           this.addUsage(usage, Date.now() - startedAt);
           const cleaned = stripThinkBlocks(text);

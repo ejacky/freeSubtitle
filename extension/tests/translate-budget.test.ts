@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { MIN_PROVIDER_BUDGET_MS, providerShare } from '../src/lib/translate/budget';
+import {
+  LIVE_TRANSLATE_TIMEOUT_MS,
+  MIN_PROVIDER_BUDGET_MS,
+  providerShare,
+} from '../src/lib/translate/budget';
 
 describe('providerShare', () => {
+  it('keeps the live budget at 10s so two providers get 5s each', () => {
+    expect(LIVE_TRANSLATE_TIMEOUT_MS).toBeGreaterThanOrEqual(10_000);
+    expect(providerShare(LIVE_TRANSLATE_TIMEOUT_MS, 2, 0)).toBe(5_000);
+    expect(providerShare(5_000, 2, 1)).toBe(5_000);
+  });
+
   it('gives a single provider the whole budget', () => {
     expect(providerShare(10_000, 1, 0)).toBe(10_000);
     expect(providerShare(3_000, 1, 0)).toBe(3_000);

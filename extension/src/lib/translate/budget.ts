@@ -1,6 +1,9 @@
 /** Minimum time (ms) one translation provider gets before the chain falls through. */
 export const MIN_PROVIDER_BUDGET_MS = 5_000;
 
+/** Total per-line budget for a live translation (all providers included). */
+export const LIVE_TRANSLATE_TIMEOUT_MS = 10_000;
+
 /**
  * Splits the remaining request budget among the providers still to be tried.
  *

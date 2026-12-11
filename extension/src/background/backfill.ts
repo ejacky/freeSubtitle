@@ -177,6 +177,8 @@ async function retryLater(
     ...job,
     state,
     attempts,
+    // Refresh the age so retried jobs are not evicted as "oldest" at the cap.
+    createdAt: Date.now(),
     nextAttemptAt: Date.now() + backoff,
   });
 }
