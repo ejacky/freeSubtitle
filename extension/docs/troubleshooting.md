@@ -24,6 +24,20 @@
 - 网络受限：确认代理；
 - 仍不可用：确认已填 OpenCode Go Key，系统会自动切换（不需要手动选择）。
 
+## 1.2 停止翻译后 hover 视频仍出现字幕框
+
+优先检查 content script 是否仍在运行：
+
+- 正常停止会发送 `session.stopped`，content 应销毁 overlay 并停止 `VideoRegistry`；
+- 若消息丢失/SW 挂起，content 会通过 heartbeat 租约（30s 无消息）自动清理；
+- 若仍出现，查看页面是否还有 `#free-subtitle-overlay-host`，并重新加载页面。
+
+## 1.3 长时间使用后卡顿
+
+- content 停止后不应继续定时扫描页面；
+- 若视频列表页持续卡顿，可在 Chrome Task Manager 查看扩展 CPU/内存；
+- 记录 `VideoRegistry`/overlay 是否仍在运行。
+
 ## 2. 先看哪里
 
 按顺序：
@@ -51,6 +65,7 @@
 | 角标缓存时间与 currentTime 差很多 | mediaKey 串视频、缓存匹配错、seek 未 rebase | `mediaKey`、`lastSeekFrom/To`、`captureStartVideoTime` |
 | 实时字幕整体超前/滞后 | captureStart 或 t0/t1 映射错 | `captureStartVideoTime`、`generation`、seek 日志 |
 | 缓存 cue 存在但 overlay 不显示 | overlay 未加载 track、当前时间在 gap | `overlayVisible`、`currentCue`、track.cues |
+| overlay 已激活但完全无字幕 | `subtitles.track` 未发送/发送时 activeFrame 未建立 | `subtitles.track_sent`、`overlay.activate`、`track.cues` |
 | 暂停继续后整体前移 | capture 恢复未重锚/旧 epoch 段 | `captureStartVideoTime`、`captureEpoch`、`capture.resume` |
 | 多次快速暂停后缓存偏移 | <180ms 短暂停约 100ms 漂移会累积 | 诊断 anchor、`capture.resume`；清缓存重录 |
 | 暂停继续后字幕不再更新 | `capture.resume` 丢失或 epoch 不一致，段全被丢弃 | `captureEpoch`、`staleSegment`、`capture.epoch_mismatch`，重新开始翻译 |

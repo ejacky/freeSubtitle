@@ -97,6 +97,7 @@ interface Session {
   lastSegmentAt?: number;
   /** Resolves the stop-time capture.flush wait when the ack arrives. */
   flushWaiter?: () => void;
+  heartbeatTimer?: ReturnType<typeof setTimeout>;
 }
 
 /** Live translations are best-effort: a slow provider must not stall the queue. */
@@ -287,6 +288,7 @@ export class SessionManager {
       } else {
         session.state = 'running';
       }
+      this.startHeartbeat(session);
       // Stop paths arm the alarm; starting can also leave a stale backlog to drain.
       void ensureBackfillAlarm();
       return { ok: true };
@@ -407,6 +409,8 @@ export class SessionManager {
     session.retryQueue = [];
     session.retryCooldown.clear();
     if (session.capturePauseTimer) clearTimeout(session.capturePauseTimer);
+    if (session.heartbeatTimer) clearTimeout(session.heartbeatTimer);
+    session.heartbeatTimer = undefined;
     session.pauseReasons.clear();
     session.service.stop();
     this.offscreen.post({ type: 'capture.stop' });
@@ -494,7 +498,6 @@ export class SessionManager {
         const video = message.video as VideoInfo | undefined;
         if (video) this.updateFrame(session, frameId, video);
         this.chooseFrame(session);
-        if (session.track?.cues.length) void this.sendTrack(session);
         break;
       }
       case 'content.video': {
@@ -593,6 +596,7 @@ export class SessionManager {
           'activate',
         );
         log('info', 'overlay.activate', { frameId, reason, epoch });
+        if (session.track?.cues.length) void this.sendTrack(session);
       } catch (err) {
         log('warn', 'overlay.activate_failed', { frameId, reason, error: String(err) });
         if (session.activeFrameId === frameId) session.activeFrameId = undefined;
@@ -972,6 +976,11 @@ export class SessionManager {
       { type: 'subtitles.track', cues },
       session.activeFrameId,
     ).catch(() => undefined);
+    log('debug', 'subtitles.track_sent', {
+      intent: session.intent,
+      frameId: session.activeFrameId,
+      cues: cues.length,
+    });
   }
 
   /**
@@ -1121,6 +1130,7 @@ export class SessionManager {
   private handleSeek(session: Session, newTime?: number): void {
     if (newTime !== undefined && isNoopSeek(session.currentTime, newTime)) {
       log('debug', 'seek.noop', { from: session.currentTime, to: newTime, generation: session.generation });
+      if (session.track?.cues.length) void this.sendTrack(session);
       return;
     }
     session.pauseReasons.delete('seek');
@@ -1191,6 +1201,18 @@ export class SessionManager {
       capturePaused: false,
       at: session.currentTime,
     });
+  }
+
+  private startHeartbeat(session: Session): void {
+    if (session.heartbeatTimer) clearTimeout(session.heartbeatTimer);
+    const tick = () => {
+      if (this.session !== session) return;
+      if (session.activeFrameId !== undefined) {
+        void this.send(session, { type: 'session.heartbeat' }).catch(() => undefined);
+      }
+      session.heartbeatTimer = setTimeout(tick, 5000);
+    };
+    tick();
   }
 
   private async send(session: Session, message: BackgroundToContent): Promise<unknown> {

@@ -536,8 +536,12 @@ export class SubtitleOverlay {
   private startLoop(): void {
     if (this.raf) return;
     const tick = () => {
+      if (!this.active) {
+        this.raf = 0;
+        return;
+      }
+      if (!document.hidden) this.render();
       this.raf = requestAnimationFrame(tick);
-      this.render();
     };
     this.raf = requestAnimationFrame(tick);
   }

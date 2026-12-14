@@ -28,6 +28,7 @@ export class VideoRegistry {
   private timeTimer?: ReturnType<typeof setInterval>;
   private pickTimer?: ReturnType<typeof setInterval>;
   private attached: HTMLVideoElement | null = null;
+  private started = false;
 
   constructor(private readonly callbacks: VideoCallbacks) {}
 
@@ -36,6 +37,8 @@ export class VideoRegistry {
   }
 
   start(): void {
+    if (this.started) return;
+    this.started = true;
     this.collect(document);
     this.pickAndNotify();
     this.observer = new MutationObserver((mutations) => {
@@ -64,9 +67,11 @@ export class VideoRegistry {
   }
 
   stop(): void {
+    this.started = false;
     this.observer?.disconnect();
     this.observer = null;
     if (this.scanTimer) clearTimeout(this.scanTimer);
+    this.scanTimer = undefined;
     if (this.timeTimer) clearInterval(this.timeTimer);
     this.timeTimer = undefined;
     if (this.pickTimer) clearInterval(this.pickTimer);
@@ -77,6 +82,7 @@ export class VideoRegistry {
   }
 
   rescan(): void {
+    if (!this.started) return;
     this.collect(document);
     this.pickAndNotify();
   }

@@ -35,6 +35,8 @@ function init(): void {
   let overlay: SubtitleOverlay | null = null;
   let cachedTrack: import('../types').TrackCue[] | null = null;
   let lastPaused = false;
+  let lastHeartbeatAt = 0;
+  let leaseTimer: ReturnType<typeof setInterval> | undefined;
 
   const registry = new VideoRegistry({
     onChange: (video, info) => {
@@ -112,8 +114,6 @@ function init(): void {
       send({ type: 'content.ready', video: info });
     },
   });
-
-  registry.start();
 
   function send(message: ContentToBackground): void {
     chrome.runtime.sendMessage(message).catch(() => undefined);
@@ -200,8 +200,35 @@ function init(): void {
     overlay = null;
   }
 
+  function startLease(): void {
+    if (leaseTimer) clearInterval(leaseTimer);
+    leaseTimer = setInterval(() => {
+      if (!sessionStarted) return;
+      if (document.visibilityState !== 'visible') return;
+      if (lastHeartbeatAt > 0 && Date.now() - lastHeartbeatAt > 60_000) {
+        stopContentSession();
+      }
+    }, 5000);
+  }
+
+  function stopLease(): void {
+    if (leaseTimer) clearInterval(leaseTimer);
+    leaseTimer = undefined;
+  }
+
+  function stopContentSession(): void {
+    sessionStarted = false;
+    stopLease();
+    frameActive = false;
+    lastPaused = false;
+    cachedTrack = null;
+    registry.stop();
+    deactivateFrame();
+  }
+
   chrome.runtime.onMessage.addListener((message: BackgroundToContent) => {
     if (!message || typeof message !== 'object') return;
+    lastHeartbeatAt = Date.now();
 
     switch (message.type) {
       case 'session.started':
@@ -214,15 +241,17 @@ function init(): void {
         overlay?.destroy();
         overlay = null;
         cachedTrack = null;
+        lastHeartbeatAt = Date.now();
+        startLease();
+        registry.start();
         registry.rescan();
         announce();
         break;
       case 'session.stopped':
-        sessionStarted = false;
-        deactivateFrame();
+        stopContentSession();
         break;
       case 'overlay.activate':
-        activateFrame(message.settings);
+        if (sessionStarted) activateFrame(message.settings);
         break;
       case 'overlay.deactivate':
         deactivateFrame();
@@ -243,6 +272,8 @@ function init(): void {
       case 'settings.updated':
         settings = message.settings;
         overlay?.setSettings(message.settings);
+        break;
+      case 'session.heartbeat':
         break;
       default:
         break;

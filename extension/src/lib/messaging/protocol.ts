@@ -75,6 +75,7 @@ export type BackgroundToContent =
       intent: 'live' | 'cached';
     }
   | { type: 'session.stopped' }
+  | { type: 'session.heartbeat' }
   | { type: 'overlay.activate'; settings: Settings }
   | { type: 'overlay.deactivate' }
   | { type: 'subtitles.live'; lines: LiveLine[] }
